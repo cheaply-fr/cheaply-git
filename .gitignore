@@ -1,0 +1,10 @@
+.env
+.env.*
+*.pem
+*.key
+*.dpapi
+*.sqlite*
+*.db
+data/
+secrets/
+backups/

@@ -1,0 +1,42 @@
+name: cheaply-git
+
+services:
+  git:
+    image: ${CHEAPLY_GIT_IMAGE:?Set CHEAPLY_GIT_IMAGE to a pinned Gitea image reference}
+    restart: unless-stopped
+    environment:
+      GITEA____APP_NAME: Cheaply Git
+      GITEA__server__ROOT_URL: ${CHEAPLY_GIT_ROOT_URL:-http://localhost:3000/}
+      GITEA__server__DISABLE_SSH: "true"
+      GITEA__database__DB_TYPE: sqlite3
+      GITEA__database__PATH: /var/lib/gitea/gitea.db
+      GITEA__security__INSTALL_LOCK: "true"
+      GITEA__service__DISABLE_REGISTRATION: "true"
+      GITEA__service__REQUIRE_SIGNIN_VIEW: "true"
+      GITEA__repository__DEFAULT_PRIVATE: private
+      GITEA__repository__FORCE_PRIVATE: "true"
+      GITEA__actions__ENABLED: "true"
+      GITEA__actions__WORKFLOW_DIRS: .gitea/workflows
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: pack.threads
+      GIT_CONFIG_VALUE_0: "2"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - git-data:/var/lib/gitea
+      - git-config:/etc/gitea
+    security_opt:
+      - no-new-privileges:true
+    cpus: 2
+    mem_limit: 1g
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  git-data:
+  git-config:
