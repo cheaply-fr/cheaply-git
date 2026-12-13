@@ -25,6 +25,8 @@ services:
     volumes:
       - git-data:/var/lib/gitea
       - git-config:/etc/gitea
+      - ./branding/public:/var/lib/gitea/custom/public:ro
+      - ./branding/templates/custom/header.tmpl:/var/lib/gitea/custom/templates/custom/header.tmpl:ro
     security_opt:
       - no-new-privileges:true
     cpus: 2

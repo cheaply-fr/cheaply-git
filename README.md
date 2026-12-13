@@ -1,3 +1,5 @@
+<img src="branding/public/assets/img/cheaply-git-wordmark.svg" width="216" height="80" alt="Cheaply.fr Git">
+
 # Cheaply Git
 
 Cheaply Git is a self-hosted software delivery platform built on Gitea. Its goal is to give a team one place to host repositories, review changes, run CI, retrieve artifacts, and deploy or roll back a release using infrastructure it operates.

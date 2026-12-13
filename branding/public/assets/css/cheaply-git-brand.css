@@ -1,0 +1,7 @@
+#navbar-logo > img {
+  content: url("../img/cheaply-git-wordmark.svg");
+  width: 108px;
+  height: 40px;
+  max-width: none;
+  object-fit: contain;
+}
