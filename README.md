@@ -1,4 +1,5 @@
 <img src="branding/public/assets/img/cheaply-git-wordmark.svg" width="216" height="80" alt="Cheaply.fr Git">
+<img src="branding/public/assets/img/cheaply-git-mark.svg" width="80" height="80" alt="Cheaply Git app icon">
 
 # Cheaply Git
 

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80" role="img" aria-labelledby="title">
+  <title id="title">Cheaply Git app icon</title>
+  <rect x="1" y="1" width="78" height="78" rx="18" fill="#121821" stroke="#354250" stroke-width="2"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 25h10l7 27h29l8-21H28M17 38h5m-8 8h10" stroke="#f6fbff" stroke-width="4"/>
+    <path d="M39 44V23m0 15h9a7 7 0 0 0 7-7v-8" stroke="#52d9e8" stroke-width="3.5"/>
+    <g fill="#121821" stroke="#52d9e8" stroke-width="3.2">
+      <circle cx="39" cy="21" r="3.5"/>
+      <circle cx="55" cy="21" r="3.5"/>
+      <circle cx="39" cy="44" r="3.5"/>
+      <circle cx="34" cy="62" r="3.5"/>
+      <circle cx="55" cy="62" r="3.5"/>
+    </g>
+  </g>
+</svg>
