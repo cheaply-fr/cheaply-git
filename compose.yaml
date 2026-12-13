@@ -11,7 +11,6 @@ services:
       GITEA__server__DISABLE_SSH: "true"
       GITEA__database__DB_TYPE: sqlite3
       GITEA__database__PATH: /var/lib/gitea/gitea.db
-      GITEA__security__INSTALL_LOCK: "true"
       GITEA__service__DISABLE_REGISTRATION: "true"
       GITEA__service__REQUIRE_SIGNIN_VIEW: "true"
       GITEA__repository__DEFAULT_PRIVATE: private

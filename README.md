@@ -12,10 +12,18 @@ Install Docker with the Compose plugin, then run these commands from a terminal 
 git clone https://github.com/cheaply-fr/cheaply-git.git
 cd cheaply-git
 docker compose up -d --wait
-docker compose exec git gitea admin user create --username admin --email admin@example.com --admin --random-password --random-password-length 32 --must-change-password
 ```
 
-Replace `admin@example.com` with your administrator's email. The second Docker command is for first setup only. It prints a temporary password to your terminal. Open [http://localhost:3000/](http://localhost:3000/) on the host, sign in, and change that password.
+Open [http://localhost:3000/](http://localhost:3000/) on the host. Keep SQLite and the suggested storage paths, expand **Administrator Account Settings**, and create the first administrator in the setup form. Complete setup before connecting a reverse proxy or tunnel.
+
+Use the web UI for day-to-day settings:
+
+- **Site Administration** for instance administration such as users and authentication sources.
+- **User Settings → Applications** to create and revoke personal access tokens.
+- **Repository Settings → Actions** to manage runner enrollment, secrets, and variables.
+- **Repository Settings → Branches** to manage branch protection.
+
+The Docker settings below describe the host binding and image that must exist before a browser can connect. Platform features that need new controls, including managed runner profiles and deployment targets, are listed in the roadmap.
 
 The Git service uses an immutable image pin and keeps its data and configuration in named volumes. `docker compose stop` stops the server and `docker compose up -d --wait` brings it back with the same data. The health endpoint is `/api/healthz`.
 
