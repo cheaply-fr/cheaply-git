@@ -6,16 +6,26 @@ This repository contains the public deployment baseline and product roadmap. The
 
 ## Run the reference Git service
 
-Install Docker with Compose. Choose a Gitea version you have reviewed and copy its immutable image reference from the official registry. Set `CHEAPLY_GIT_IMAGE` to that reference. Keep the same pin when recreating the service.
+Install Docker with the Compose plugin, then run these commands from a terminal on the host. The same commands work in PowerShell and in a Linux shell.
 
-Set `CHEAPLY_GIT_ROOT_URL` to the URL users will actually visit, including the trailing slash. It defaults to `http://localhost:3000/`. On an isolated local instance, create the initial administrator through Gitea's supported administration procedure before onboarding other accounts. This configuration uses private repositories, disables public self-registration and Git over SSH, and binds HTTP to loopback.
-
-```sh
-docker compose config --quiet
+```text
+git clone https://github.com/cheaply-fr/cheaply-git.git
+cd cheaply-git
 docker compose up -d --wait
-curl --fail http://127.0.0.1:3000/api/healthz
+docker compose exec git gitea admin user create --username admin --email admin@example.com --admin --random-password --random-password-length 32 --must-change-password
 ```
 
-The Compose stack starts the Git service and persists its data and configuration in named volumes. Gitea accepts Actions workflow definitions in `.gitea/workflows`. Jobs require a registered runner. For remote access, terminate TLS at an authenticated gateway and keep the origin private. Runner provisioning, federation, and the publisher are tracked in the roadmap.
+Replace `admin@example.com` with your administrator's email. The second Docker command is for first setup only. It prints a temporary password to your terminal. Open [http://localhost:3000/](http://localhost:3000/) on the host, sign in, and change that password.
+
+The Git service uses an immutable image pin and keeps its data and configuration in named volumes. `docker compose stop` stops the server and `docker compose up -d --wait` brings it back with the same data. The health endpoint is `/api/healthz`.
+
+| Optional setting in a local `.env` file | When to set it |
+|---|---|
+| `CHEAPLY_GIT_PORT=3010` | Port 3000 is taken. Open the new port on localhost. |
+| `CHEAPLY_GIT_ROOT_URL=https://git.example.com/` | You are setting up an HTTPS gateway. Use the URL people will actually visit, with a trailing slash. |
+| `CHEAPLY_GIT_SECURE_COOKIE=true` | The site is served through HTTPS. |
+| `CHEAPLY_GIT_IMAGE=docker.gitea.com/gitea@sha256:…` | You have reviewed a different image pin and are performing a planned upgrade. |
+
+For remote access, run a TLS gateway in front of the service and keep the origin on loopback. Repositories are private, public self-registration is disabled, and Git uses HTTP through the service. Gitea accepts Actions workflows in `.gitea/workflows`. Jobs need a registered runner. Runner provisioning, federation, and the publisher are tracked in the roadmap.
 
 Git packing uses two threads by default to match the service CPU quota. This keeps simultaneous checkouts from sizing Git worker pools from the host CPU count. Adjust CPU, memory, and task limits together when sizing a larger installation.

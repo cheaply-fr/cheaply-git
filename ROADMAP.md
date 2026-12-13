@@ -16,6 +16,10 @@ Operate Cheaply Git as an independent Git and software delivery service. Teams u
 | 6. Operational readiness | Add encrypted backups, full restore drills, capacity checks, monitoring, upgrade and rollback procedures, and a Maintain project view. | Restore Git refs, database, packages, attachments and CI artifacts on a separate host. Show repository authority, runner health, CI state, and deployed revision independently. |
 | 7. Project cutover | Complete the Photo pilot, migrate other pilot projects individually, and retire GitHub replication or publishing only after each project has a verified recovery route. | Each project completes its normal changes, reviews, CI, releases and rollback entirely through Cheaply Git and its configured hosting provider. |
 
+## Deployment baseline verification
+
+A clean Compose installation passed the HTTP health check, created its first administrator, and retained that account after container recreation. Repository and CI acceptance are still tracked above.
+
 ## Photo pilot
 
 Photo has exercised private checkout and the WebAssembly SIMD preflight on an isolated runner. In its first run one shard failed during Git pack creation when the server ran out of task slots. The public baseline includes the proposed two-thread server limit. Full validation still requires six passing shards, a private artifact readback, staged deployment and rollback, production promotion, and browser verification of draft deletion.
