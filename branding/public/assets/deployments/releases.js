@@ -50,6 +50,22 @@ function validCandidate(candidate) {
     /^[a-f0-9]{64}$/.test(candidate.sha256);
 }
 
+function candidateFor(target, action) {
+  if (action === 'restore-baseline') return target.rollbackCandidate;
+  if (action === 'rollback-production') return target.productionRollbackCandidate;
+  return target.candidate;
+}
+
+function evidenceFacts(candidate) {
+  const facts = node('dl', '', 'facts');
+  fact(facts, 'Version', candidate.version, true);
+  fact(facts, 'Commit', candidate.commit, true);
+  fact(facts, 'CI run', candidate.runId, true);
+  fact(facts, 'Artifact', candidate.artifactId, true);
+  fact(facts, 'SHA-256', candidate.sha256, true);
+  return facts;
+}
+
 function targetSettings(path) {
   if (typeof path !== 'string' || !path.startsWith('/release-control/')) return null;
   const url = new URL(path, location.origin);
@@ -82,13 +98,7 @@ function targetPanel(target) {
   evidence.append(node('h3', 'Build evidence'));
   const candidate = target.candidate;
   if (validCandidate(candidate)) {
-    const facts = node('dl', '', 'facts');
-    evidence.append(facts);
-    fact(facts, 'Version', candidate.version, true);
-    fact(facts, 'Commit', candidate.commit, true);
-    fact(facts, 'CI run', candidate.runId, true);
-    fact(facts, 'Artifact', candidate.artifactId, true);
-    fact(facts, 'SHA-256', candidate.sha256, true);
+    evidence.append(evidenceFacts(candidate));
   } else {
     evidence.append(node('p', 'No verified release candidate is available.', 'muted'));
   }
@@ -108,8 +118,14 @@ function targetPanel(target) {
   }
 
   const footer = node('div', '', 'panel-footer');
-  const available = state.csrfToken && typeof target.id === 'string' && validCandidate(candidate) &&
-    Array.isArray(target.allowedActions) ? [...new Set(target.allowedActions)].filter(action => actions.has(action)) : [];
+  const available = state.csrfToken && typeof target.id === 'string' && Array.isArray(target.allowedActions)
+    ? [...new Set(target.allowedActions)].filter(action => actions.has(action) && validCandidate(candidateFor(target, action)))
+    : [];
+  if (available.includes('restore-baseline')) {
+    const rollback = node('section', '', 'receipt');
+    rollback.append(node('h3', 'Preview release to undo'), evidenceFacts(target.rollbackCandidate));
+    article.append(rollback);
+  }
   if (!available.length) footer.append(node('p', 'No release actions are available for this target.', 'muted'));
   for (const action of available) {
     const button = node('button', actions.get(action), action === 'stage-preview' ? '' : 'secondary');
@@ -123,8 +139,9 @@ function targetPanel(target) {
 }
 
 function openReview(target, action) {
-  if (busy || !state?.csrfToken || !target.allowedActions.includes(action) || !validCandidate(target.candidate)) return;
-  const { runId, artifactId, sha256, version, commit } = target.candidate;
+  const candidate = candidateFor(target, action);
+  if (busy || !state?.csrfToken || !target.allowedActions.includes(action) || !validCandidate(candidate)) return;
+  const { runId, artifactId, sha256, version, commit } = candidate;
   reviewedRequest = { targetId: target.id, action, runId, artifactId, sha256 };
   reviewTitle.textContent = actions.get(action);
   confirm.textContent = 'Submit request';
