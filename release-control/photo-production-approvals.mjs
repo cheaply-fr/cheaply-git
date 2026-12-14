@@ -1,7 +1,7 @@
 import { isAbsolute } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
-  authorizeReviewedPhotoProduction, photoProductionReviewer, preparePhotoProductionReview,
+  authorizeReviewedPhotoProduction, photoProductionReviewer, preparePhotoProductionReview, readPhotoProductionCandidate,
 } from './photo-production-review.mjs';
 
 const origins = ['https://photoeditor-cheaply.web.app', 'https://photoeditor.cheaply.fr'];
@@ -70,6 +70,12 @@ export function openPhotoProductionApprovals({ databasePath, now = Date.now }) {
   }
 
   return Object.freeze({
+    reviewableCandidate({ snapshot, actor }) {
+      if (active.get()) return null;
+      try { return readPhotoProductionCandidate({ snapshot, actor, now }); }
+      catch { return null; }
+    },
+
     issue({ snapshot, actor }) {
       const { record, review } = preparePhotoProductionReview({ snapshot, actor, now });
       return transaction(() => {

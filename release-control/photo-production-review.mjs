@@ -85,6 +85,15 @@ function bindObservedPhoto(snapshot, now) {
 const reviewDigest = record => createHash('sha256').update('cheaply-git/photo-production-review/v1\n')
   .update(JSON.stringify(record)).digest('hex');
 
+function candidateOf({ version, commit, runId, artifactId, zipSha256 }) {
+  return { version, commit, runId, artifactId, sha256: zipSha256 };
+}
+
+export function readPhotoProductionCandidate({ snapshot, actor, now = Date.now }) {
+  photoProductionReviewer(actor);
+  return candidateOf(bindObservedPhoto(snapshot, now()).authorization);
+}
+
 export function preparePhotoProductionReview({ snapshot, actor, now = Date.now }) {
   const issuedAt = now();
   const record = {
@@ -96,8 +105,7 @@ export function preparePhotoProductionReview({ snapshot, actor, now = Date.now }
     record,
     review: {
       id: record.id, target, digest: reviewDigest(record), expiresAt: record.expiresAt,
-      version: authorization.version, commit: authorization.commit, runId: authorization.runId,
-      artifactId: authorization.artifactId, sha256: authorization.zipSha256,
+      ...candidateOf(authorization),
       liveCommit: authorization.liveBaselineCommit, liveVersion: authorization.liveBaselineVersion,
       previewRestoredRelease: restored.name,
     },

@@ -111,6 +111,25 @@ async function approvalsFixture(t) {
   };
 }
 
+test('availability projects only the reviewable artifact without recording a review', async t => {
+  const fixture = await approvalsFixture(t);
+  const approvals = fixture.open();
+  assert.deepEqual(approvals.reviewableCandidate({ snapshot, actor }), {
+    version: source.version, commit: source.commit, runId: source.runId,
+    artifactId: source.artifactId, sha256: source.zipSha256,
+  });
+  assert.equal(approvals.reviewableCandidate({ snapshot, actor: { ...actor, repositoryAdmin: false } }), null);
+  assert.equal(approvals.reviewableCandidate({
+    snapshot: { ...snapshot, authority: { ...snapshot.authority, githubHostingGrant: true } }, actor,
+  }), null);
+  const audit = new DatabaseSync(fixture.databasePath, { readOnly: true });
+  try { assert.equal(audit.prepare('SELECT count(*) AS count FROM photo_production_reviews').get().count, 0); }
+  finally { audit.close(); }
+  const review = approvals.issue({ snapshot, actor });
+  approvals.approve({ reviewId: review.id, digest: review.digest, snapshot, actor });
+  assert.equal(approvals.reviewableCandidate({ snapshot, actor }), null);
+});
+
 test('approval and full evidence survive reopen, and a late lost-response retry returns the original receipt', async t => {
   const fixture = await approvalsFixture(t);
   let approvals = fixture.open();
