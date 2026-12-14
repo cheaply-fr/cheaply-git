@@ -124,7 +124,7 @@ export function openPhotoProductionApprovals({ databasePath, now = Date.now }) {
       return { reviewId: row.id, digest: row.digest, version, commit, runId, artifactId, sha256: zipSha256 };
     },
 
-    enqueueExecution({ reviewId, digest, actor }) {
+    enqueueExecution({ reviewId, digest, actor, includeCreated = false }) {
       const approver = photoProductionReviewer(actor);
       return transaction(() => {
         const row = find.get(reviewId);
@@ -132,13 +132,14 @@ export function openPhotoProductionApprovals({ databasePath, now = Date.now }) {
             row.digest !== digest || row.approved_at === null) {
           throw new Error('Production execution requires the exact approval and approver');
         }
-        if (!requested.get(reviewId)) {
+        const created = !requested.get(reviewId);
+        if (created) {
           if (row.claimed_at !== null || row.resolution_json !== null) {
             throw new Error('The production approval has already been processed');
           }
           enqueue.run(reviewId, now());
         }
-        return { reviewId, status: 'queued' };
+        return { reviewId, status: 'queued', ...(includeCreated === true ? { created } : {}) };
       });
     },
 

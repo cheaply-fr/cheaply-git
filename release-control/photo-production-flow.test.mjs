@@ -41,6 +41,10 @@ const pdfStage = { name: `${pdfChannel}/releases/202`, version: 'sites/cheaply-p
   message: `Cheaply PDF release ${'d'.repeat(32)}` };
 const pdfRestored = { ...pdfBaseline, name: `${pdfChannel}/releases/203`, message: `Cheaply PDF rollback ${'e'.repeat(32)}` };
 const pdfRestoreId = 'c0d91234-a789-48df-8a01-000000000001';
+const baselineRun = 'cheaply-git:30:1';
+const stageRun = 'cheaply-git:32:1';
+const restoreRun = `rollback:${pdfRestoreId}`;
+const confirmationScope = { projectNumber: '335982786296', channel: pdfChannel, origin: pdfOrigin };
 
 async function writePdfReceipt(directory, name, runId, release, revision, archiveSha256) {
   const receiptDirectory = join(directory, name);
@@ -55,8 +59,8 @@ test('one approved hybrid request recovers from an uncertain dispatch after veri
   const handoffRoot = join(directory, 'release-handoffs');
   const pdfReceipts = join(directory, 'pdf-receipts');
   await Promise.all([mkdir(handoffRoot), mkdir(pdfReceipts)]);
-  await writePdfReceipt(pdfReceipts, 'cheaply-git-30-1', 'cheaply-git:30:1', pdfBaseline, '1'.repeat(40), '2'.repeat(64));
-  await writePdfReceipt(pdfReceipts, 'cheaply-git-32-1', 'cheaply-git:32:1', pdfStage, '3'.repeat(40), '4'.repeat(64));
+  await writePdfReceipt(pdfReceipts, 'cheaply-git-30-1', baselineRun, pdfBaseline, '1'.repeat(40), '2'.repeat(64));
+  await writePdfReceipt(pdfReceipts, 'cheaply-git-32-1', stageRun, pdfStage, '3'.repeat(40), '4'.repeat(64));
 
   let time = start;
   let pdfHosting = pdfStage;
@@ -69,6 +73,15 @@ test('one approved hybrid request recovers from an uncertain dispatch after veri
   let handler;
   let dispatches = 0;
   let hostingReadbacks = 0;
+  const pdfConfirmations = new Map([
+    [baselineRun, { runId: baselineRun, confirmedAt: 1797240600, release: pdfBaseline, previous: null,
+      revision: '1'.repeat(40), archiveSha256: '2'.repeat(64) }],
+    [stageRun, { runId: stageRun, confirmedAt: 1797240600, release: pdfStage,
+      previous: { name: pdfBaseline.name, version: pdfBaseline.version },
+      revision: '3'.repeat(40), archiveSha256: '4'.repeat(64) }],
+  ]);
+  const restoreConfirmation = { runId: restoreRun, confirmedAt: 1797240600, release: pdfRestored,
+    previous: { name: pdfStage.name, version: pdfStage.version }, revision: '1'.repeat(40), archiveSha256: '2'.repeat(64) };
   const now = () => time;
   t.after(async () => {
     if (server) {
@@ -111,8 +124,12 @@ test('one approved hybrid request recovers from an uncertain dispatch after veri
       github: {
         handoffRoot, pdfReceipts, readToken: () => githubToken,
         async readPdfHosting(scope) {
-          assert.deepEqual(scope, { projectNumber: '335982786296', channel: pdfChannel, origin: pdfOrigin });
+          assert.deepEqual(scope, confirmationScope);
           return pdfHosting;
+        },
+        async readPdfConfirmation({ runId, ...scope }) {
+          assert.deepEqual(scope, confirmationScope);
+          return pdfConfirmations.get(runId) ?? null;
         },
         async fetchImpl(url, options) {
           assert.equal(options.headers.Authorization, `Bearer ${githubToken}`);
@@ -167,9 +184,15 @@ test('one approved hybrid request recovers from an uncertain dispatch after veri
   }
 
   const candidate = { targetId: 'photo-preview', runId: source.runId, artifactId: source.artifactId, sha256: source.zipSha256 };
+  assert.equal(host.commands.readState, host.production.readState);
+  await assert.rejects(() => host.commands.review({ body: { ...candidate, evidence: sourceProof }, actor: admin }),
+    { code: 'invalid-request' });
+  await assert.rejects(() => host.commands.review({ body: candidate, actor: { ...admin, repositoryAdmin: false } }),
+    { code: 'admin-required' });
+  await assert.rejects(() => host.commands.review({ body: candidate, actor: admin }), { code: 'evidence-unavailable' });
   assert.equal((await state()).reviewCandidate, null);
   assert.equal((await post('review', candidate)).status, 503);
-  await writePdfReceipt(pdfReceipts, `rollback-${pdfRestoreId}`, `rollback:${pdfRestoreId}`, pdfRestored,
+  await writePdfReceipt(pdfReceipts, `rollback-${pdfRestoreId}`, restoreRun, pdfRestored,
     '1'.repeat(40), '2'.repeat(64));
   assert.equal((await post('review', candidate)).status, 503);
   assert.equal(await host.tick(), null);
@@ -177,6 +200,8 @@ test('one approved hybrid request recovers from an uncertain dispatch after veri
   assert.deepEqual(await readdir(handoffRoot), []);
 
   pdfHosting = pdfRestored;
+  assert.equal((await post('review', candidate)).status, 503);
+  pdfConfirmations.set(restoreRun, restoreConfirmation);
   assert.equal((await state()).reviewCandidate?.commit, source.commit);
   const review = await post('review', candidate);
   assert.equal(review.status, 200);
@@ -189,14 +214,17 @@ test('one approved hybrid request recovers from an uncertain dispatch after veri
   assert.equal(dispatches, 0);
 
   const queued = { status: 202, payload: { reviewId, status: 'queued' } };
+  const enqueue = () => host.commands.enqueue({ body: approval, actor: admin });
+  assert.deepEqual(await enqueue(), { ...queued.payload, created: true });
   assert.deepEqual(await post('executions', approval), queued);
+  assert.deepEqual(await enqueue(), { ...queued.payload, created: false });
   assert.equal((await state()).latestExecution.status, 'queued');
   assert.equal(dispatches, 0);
-  pdfHosting = pdfStage;
+  pdfConfirmations.delete(restoreRun);
   await assert.rejects(() => host.tick(), /Current Photo production evidence could not be verified/);
   assert.equal(dispatches, 0);
   assert.deepEqual(await readdir(handoffRoot), []);
-  pdfHosting = pdfRestored;
+  pdfConfirmations.set(restoreRun, restoreConfirmation);
   const uncertain = { reviewId, status: 'uncertain' };
   assert.deepEqual(await host.tick(), uncertain);
   assert.deepEqual((await state()).latestExecution, uncertain);
@@ -212,6 +240,7 @@ test('one approved hybrid request recovers from an uncertain dispatch after veri
   // Neither duplicate enqueue nor missing GitHub evidence can replay the POST.
   await restart();
   time += 60_000;
+  assert.deepEqual(await enqueue(), { ...queued.payload, created: false });
   assert.deepEqual(await post('executions', approval), queued);
   assert.deepEqual(await host.tick(), uncertain);
   assert.equal(hostingReadbacks, 0);

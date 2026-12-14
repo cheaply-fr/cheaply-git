@@ -495,3 +495,73 @@ test('normalizes callback failures and never forwards adapter extras to the brow
     [200, { reviewId: unknownReview.reviewId, status: 'approved', approvedAt: start }]);
   assert.equal(`${review.text}${approval.text}`.includes('fixture-secret-token'), false);
 });
+
+test('typed command transport receives only validated inputs and controller-derived actor identity', async t => {
+  const fixture = await apiFixture(t);
+  const { readSession, resolveActor, approvals, readSnapshot } = fixture.dependencies;
+  const hostIssue = approvals.issue({ snapshot: await readSnapshot(scope), actor: admin });
+  const secret = 'fixture-private-host-context';
+  fixture.world.actors.admin = { ...admin, accessToken: secret, serviceAdministrator: true };
+  const calls = [];
+  fixture.use(createPhotoProductionApi({ readSession, resolveActor, commands: {
+    review(input) {
+      calls.push(['review', input]);
+      return { ...hostIssue, authorization: secret };
+    },
+    approve(input) {
+      calls.push(['approve', input]);
+      return { reviewId: input.body.reviewId, status: 'approved', approvedAt: start, authorization: secret };
+    },
+    enqueue(input) {
+      calls.push(['enqueue', input]);
+      return { reviewId: input.body.reviewId, status: 'queued', created: true, authorization: secret };
+    },
+  } }));
+
+  const approvalBody = approvalOf(hostIssue);
+  for (const [path, options, status, error] of [
+    [reviewPath, { body: { ...candidate, actor: admin } }, 400, 'invalid-request'],
+    [approvalPath, { body: approvalBody, headers: { cookie: 'session=viewer' } }, 403, 'admin-required'],
+    [executionPath, { body: approvalBody, headers: { 'x-csrf-token': 'invalid' } }, 403, 'csrf-rejected'],
+  ]) {
+    const response = await fixture.send(path, options);
+    assert.deepEqual([response.status, response.json], [status, { error }]);
+  }
+  assert.deepEqual(calls, []);
+
+  const review = await fixture.send(reviewPath);
+  const approval = await fixture.send(approvalPath, { body: approvalBody });
+  const execution = await fixture.send(executionPath, { body: approvalBody });
+  assert.deepEqual([review.status, review.json], [200, hostIssue]);
+  assert.deepEqual([approval.status, approval.json], [200, { reviewId: hostIssue.id, status: 'approved', approvedAt: start }]);
+  assert.deepEqual([execution.status, execution.json], [202, { reviewId: hostIssue.id, status: 'queued' }]);
+  assert.deepEqual(calls, [
+    ['review', { body: candidate, actor: admin }],
+    ['approve', { body: approvalBody, actor: admin }],
+    ['enqueue', { body: approvalBody, actor: admin }],
+  ]);
+});
+
+test('typed command transport forwards only explicit refusal codes for the current route', async t => {
+  const fixture = await apiFixture(t);
+  const { readSession, resolveActor } = fixture.dependencies;
+  const secret = 'fixture-private-host-context';
+  let code;
+  const refuse = () => { throw Object.assign(new Error(secret), { code }); };
+  fixture.use(createPhotoProductionApi({ readSession, resolveActor, commands: {
+    review: refuse, approve: refuse, enqueue: refuse,
+  } }));
+
+  for (const [path, body, hostCode, status, error] of [
+    [reviewPath, candidate, 'candidate-changed', 409, 'candidate-changed'],
+    [approvalPath, unknownReview, 'evidence-unavailable', 503, 'evidence-unavailable'],
+    [executionPath, unknownReview, 'execution-rejected', 409, 'execution-rejected'],
+    [executionPath, unknownReview, 'approval-rejected', 503, 'unavailable'],
+    [reviewPath, candidate, 'sign-in-required', 503, 'unavailable'],
+    [reviewPath, candidate, secret, 503, 'unavailable'],
+  ]) {
+    code = hostCode;
+    const response = await fixture.send(path, { body });
+    assert.deepEqual([response.status, response.text], [status, JSON.stringify({ error })]);
+  }
+});

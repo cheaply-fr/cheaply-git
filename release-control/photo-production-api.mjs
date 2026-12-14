@@ -24,6 +24,11 @@ const isTarget = value => value === scope.targetId;
 const isDigest = value => matches(digest, value);
 const reviewRequest = { targetId: isTarget, runId: positiveInt, artifactId: positiveInt, sha256: isDigest };
 const approvalRequest = { targetId: isTarget, reviewId: value => matches(reviewId, value), digest: isDigest };
+const commandRefusals = {
+  review: new Set(['invalid-request', 'admin-required', 'candidate-changed', 'review-unavailable', 'evidence-unavailable']),
+  approve: new Set(['invalid-request', 'admin-required', 'approval-rejected', 'evidence-unavailable']),
+  enqueue: new Set(['invalid-request', 'admin-required', 'execution-rejected']),
+};
 
 class Refusal extends Error {
   constructor(code) {
@@ -32,6 +37,21 @@ class Refusal extends Error {
   }
 }
 const refuse = code => { throw new Refusal(code); };
+
+function requireBody(body, fields) {
+  const expected = Object.entries(fields);
+  if (body === null || typeof body !== 'object' || Array.isArray(body) ||
+      Object.keys(body).length !== expected.length ||
+      !expected.every(([key, valid]) => Object.hasOwn(body, key) && valid(body[key]))) {
+    refuse('invalid-request');
+  }
+  return body;
+}
+
+function requireReviewer(value) {
+  try { return { ...photoProductionReviewer(value), repositoryAdmin: true }; }
+  catch { return refuse('admin-required'); }
+}
 
 function sameSecret(expected, submitted) {
   if (!matches(csrfSecret, expected) || typeof submitted !== 'string') return false;
@@ -51,13 +71,7 @@ async function readJson(request, fields) {
   let body;
   try { body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))); }
   catch { refuse('invalid-request'); }
-  const expected = Object.entries(fields);
-  if (body === null || typeof body !== 'object' || Array.isArray(body) ||
-      Object.keys(body).length !== expected.length ||
-      !expected.every(([key, valid]) => Object.hasOwn(body, key) && valid(body[key]))) {
-    refuse('invalid-request');
-  }
-  return body;
+  return requireBody(body, fields);
 }
 
 function send(response, status, text) {
@@ -69,13 +83,76 @@ function send(response, status, text) {
   response.end(text);
 }
 
-// Optional transport for the authenticated release-control controller. Browser
-// JSON only selects a candidate or a recorded review. The session, current
-// repository administration, host observation, and durable decision come from
-// trusted callbacks, and no route is handled unless all of them are supplied.
-export function createPhotoProductionApi({ readSession, resolveActor, readSnapshot, approvals, executions } = {}) {
-  if ([readSession, resolveActor, readSnapshot, approvals?.issue, approvals?.approve]
-    .some(dependency => typeof dependency !== 'function')) {
+function publicReview(issued) {
+  return Object.fromEntries(reviewFields.map(key => [key, issued[key]]));
+}
+
+function publicApproval(receipt, requestedReviewId) {
+  if (receipt?.reviewId !== requestedReviewId || receipt.status !== 'approved' ||
+      !Number.isSafeInteger(receipt.approvedAt)) refuse('unavailable');
+  return { reviewId: receipt.reviewId, status: 'approved', approvedAt: receipt.approvedAt };
+}
+
+function publicExecution(receipt, requestedReviewId) {
+  if (receipt?.reviewId !== requestedReviewId || receipt.status !== 'queued') refuse('unavailable');
+  return { reviewId: receipt.reviewId, status: 'queued' };
+}
+
+// Host commands receive a controller-verified actor and load their own evidence.
+export function createPhotoProductionCommands({ readSnapshot, approvals, executions } = {}) {
+  if ([readSnapshot, approvals?.issue, approvals?.approve].some(dependency => typeof dependency !== 'function')) return null;
+
+  async function observe() {
+    try { return await readSnapshot(scope); } catch { return undefined; }
+  }
+
+  async function review({ body, actor } = {}) {
+    const { runId, artifactId, sha256 } = requireBody(body, reviewRequest);
+    const reviewer = requireReviewer(actor);
+    // The host has already verified this observation. The browser selection
+    // must still name the same candidate before a review is issued.
+    const snapshot = await observe();
+    if (!snapshot) refuse('evidence-unavailable');
+    const candidate = snapshot.approval;
+    if (candidate?.runId !== runId || candidate.artifactId !== artifactId || candidate.zipSha256 !== sha256) {
+      refuse('candidate-changed');
+    }
+    let issued;
+    try { issued = await approvals.issue({ snapshot, actor: reviewer }); } catch { refuse('review-unavailable'); }
+    return publicReview(issued);
+  }
+
+  async function approve({ body, actor } = {}) {
+    const { reviewId: requestedReviewId, digest: reviewDigest } = requireBody(body, approvalRequest);
+    const reviewer = requireReviewer(actor);
+    // Storage returns a committed receipt before it checks evidence, so a lost
+    // response is recoverable even when the host has no current observation.
+    const snapshot = await observe();
+    let receipt;
+    try {
+      receipt = await approvals.approve({ reviewId: requestedReviewId, digest: reviewDigest, actor: reviewer, snapshot });
+    } catch { refuse(snapshot ? 'approval-rejected' : 'evidence-unavailable'); }
+    return publicApproval(receipt, requestedReviewId);
+  }
+
+  async function enqueue({ body, actor } = {}) {
+    const { reviewId: requestedReviewId, digest: reviewDigest } = requireBody(body, approvalRequest);
+    const reviewer = requireReviewer(actor);
+    let receipt;
+    try { receipt = await executions.enqueue({ reviewId: requestedReviewId, digest: reviewDigest, actor: reviewer }); }
+    catch { refuse('execution-rejected'); }
+    return { ...publicExecution(receipt, requestedReviewId),
+      ...(typeof receipt.created === 'boolean' ? { created: receipt.created } : {}) };
+  }
+
+  return Object.freeze({ review, approve, ...(typeof executions?.enqueue === 'function' ? { enqueue } : {}) });
+}
+
+// Browser JSON selects a candidate or a recorded review. Only the authenticated
+// controller can provide the actor, and production decisions stay on the host.
+export function createPhotoProductionApi({ readSession, resolveActor, readSnapshot, approvals, executions,
+  commands = createPhotoProductionCommands({ readSnapshot, approvals, executions }) } = {}) {
+  if ([readSession, resolveActor, commands?.review, commands?.approve].some(value => typeof value !== 'function')) {
     return async () => false;
   }
 
@@ -98,69 +175,33 @@ export function createPhotoProductionApi({ readSession, resolveActor, readSnapsh
     let actor;
     try { actor = await resolveActor({ session, repositoryId: scope.repositoryId }); } catch { refuse('unavailable'); }
     if (!actor) refuse('sign-in-required');
-    try { actor = { ...photoProductionReviewer(actor), repositoryAdmin: true }; } catch { refuse('admin-required'); }
-    return { body, actor };
+    return { body, actor: requireReviewer(actor) };
   }
 
-  async function observe() {
-    try { return await readSnapshot(scope); } catch { return undefined; }
-  }
-
-  async function review({ body, actor }) {
-    // The host has already verified this observation. The browser selection
-    // must still name the same candidate before a review is issued.
-    const snapshot = await observe();
-    if (!snapshot) refuse('evidence-unavailable');
-    const candidate = snapshot.approval;
-    if (candidate?.runId !== body.runId || candidate.artifactId !== body.artifactId ||
-        candidate.zipSha256 !== body.sha256) {
-      refuse('candidate-changed');
-    }
-    let issued;
-    try { issued = await approvals.issue({ snapshot, actor }); } catch { refuse('review-unavailable'); }
-    return Object.fromEntries(reviewFields.map(key => [key, issued[key]]));
-  }
-
-  async function approve({ body, actor }) {
-    // Storage returns a committed receipt before it checks evidence, so a lost
-    // response is recoverable even when the host has no current observation.
-    const snapshot = await observe();
-    let receipt;
-    try {
-      receipt = await approvals.approve({ reviewId: body.reviewId, digest: body.digest, actor, snapshot });
-    } catch { refuse(snapshot ? 'approval-rejected' : 'evidence-unavailable'); }
-    if (receipt?.reviewId !== body.reviewId || receipt.status !== 'approved' ||
-        !Number.isSafeInteger(receipt.approvedAt)) {
-      refuse('unavailable');
-    }
-    return { reviewId: receipt.reviewId, status: 'approved', approvedAt: receipt.approvedAt };
-  }
-
-  async function enqueue({ body, actor }) {
-    let receipt;
-    try { receipt = await executions.enqueue({ reviewId: body.reviewId, digest: body.digest, actor }); }
-    catch { refuse('execution-rejected'); }
-    if (receipt?.reviewId !== body.reviewId || receipt.status !== 'queued') refuse('unavailable');
-    return { reviewId: receipt.reviewId, status: 'queued' };
+  async function callHost(action, input) {
+    try { return await commands[action](input); }
+    catch (error) { return refuse(commandRefusals[action].has(error?.code) ? error.code : 'unavailable'); }
   }
 
   const routes = new Map([
-    ['/release-control/api/production/review', [reviewRequest, review, 200]],
-    ['/release-control/api/production/approvals', [approvalRequest, approve, 200]],
+    ['/release-control/api/production/review', [reviewRequest, 'review', publicReview, 200]],
+    ['/release-control/api/production/approvals', [approvalRequest, 'approve', publicApproval, 200]],
   ]);
-  if (typeof executions?.enqueue === 'function') {
-    routes.set('/release-control/api/production/executions', [approvalRequest, enqueue, 202]);
+  if (typeof commands.enqueue === 'function') {
+    routes.set('/release-control/api/production/executions', [approvalRequest, 'enqueue', publicExecution, 202]);
   }
 
   // Resolves false for any other route so the controller can continue routing.
   return async function handlePhotoProductionRequest(request, response) {
     const route = routes.get(request.url);
     if (!route) return false;
-    const [fields, act, successStatus] = route;
+    const [fields, action, project, successStatus] = route;
     let status = successStatus;
     let text;
     try {
-      text = JSON.stringify(await act(await admit(request, fields)));
+      const input = await admit(request, fields);
+      const requestedReviewId = input.body.reviewId;
+      text = JSON.stringify(project(await callHost(action, input), requestedReviewId));
     } catch (error) {
       const code = error instanceof Refusal ? error.code : 'unavailable';
       status = statuses.get(code);

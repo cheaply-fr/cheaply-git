@@ -1,10 +1,11 @@
-import { createPhotoProductionApi } from './photo-production-api.mjs';
+import { createPhotoProductionApi, createPhotoProductionCommands } from './photo-production-api.mjs';
 import { openPhotoProductionApprovals } from './photo-production-approvals.mjs';
 import { createPhotoProductionExecutor } from './photo-production-executor.mjs';
 import { photoProductionPublisher, photoProductionReviewer } from './photo-production-review.mjs';
 import { createPhotoGithubHybridPublisher } from './photo-github-hybrid.mjs';
 import { createPhotoGithubHybridApi } from './photo-github-hybrid-api.mjs';
 import { createPdfPreviewRollbackReader } from './pdf-preview-acceptance.mjs';
+import { createPdfPreviewHostingReader } from './pdf-preview-hosting-reader.mjs';
 
 const scope = Object.freeze({ repositoryId: 3, targetId: 'photo-preview' });
 
@@ -19,7 +20,9 @@ export async function createPhotoProductionFlow({ publisher, databasePath, lockD
   let transport = native;
   let readPdfRollback;
   if (selected === 'github-hybrid') {
-    readPdfRollback = createPdfPreviewRollbackReader({ directory: github?.pdfReceipts, readHosting: github?.readPdfHosting });
+    readPdfRollback = createPdfPreviewRollbackReader({ directory: github?.pdfReceipts, readConfirmation: github?.readPdfConfirmation,
+      readHosting: github?.readPdfHosting ?? (github?.readPdfHostingToken
+        ? createPdfPreviewHostingReader({ readToken: github.readPdfHostingToken, now }) : undefined) });
     const api = createPhotoGithubHybridApi({ readToken: github?.readToken, fetchImpl: github?.fetchImpl, now });
     transport = await createPhotoGithubHybridPublisher({
       handoffRoot: github.handoffRoot, readPdfRollbackProof: readPdfRollback, readPublishedHosting: github.readPublishedHosting,
@@ -41,26 +44,31 @@ export async function createPhotoProductionFlow({ publisher, databasePath, lockD
       approvals, lockDirectory, publisher: selected, readSnapshot: observe, verifyOperator, now,
       applyPromotion: transport?.applyPromotion, verifyPromotion: transport?.verifyPromotion,
     });
-    const production = Object.freeze({
-      executionsEnabled: true,
-      createRequestHandler({ readSession, resolveActor }) {
-        return createPhotoProductionApi({ readSession, resolveActor, readSnapshot: observe, approvals,
-          executions: { enqueue: approvals.enqueueExecution } });
-      },
-      async readState({ targetId, actor }) {
+    const commands = Object.freeze({
+      ...createPhotoProductionCommands({ readSnapshot: observe, approvals, executions: {
+        enqueue: request => approvals.enqueueExecution({ ...request, includeCreated: true }),
+      } }),
+      async readState({ targetId, actor } = {}) {
         if (targetId !== scope.targetId) throw new Error('Photo production target does not match');
-        photoProductionReviewer(actor);
-        const latestExecution = approvals.readLatestExecution({ actor });
+        const reviewer = { ...photoProductionReviewer(actor), repositoryAdmin: true };
+        const latestExecution = approvals.readLatestExecution({ actor: reviewer });
         let snapshot;
         try { snapshot = await observe(); } catch { /* The host is temporarily unable to prove readiness. */ }
         return {
           latestExecution,
-          reviewCandidate: snapshot ? approvals.reviewableCandidate({ snapshot, actor }) : null,
-          executionCandidate: snapshot ? approvals.readExecutionCandidate({ actor }) : null,
+          reviewCandidate: snapshot ? approvals.reviewableCandidate({ snapshot, actor: reviewer }) : null,
+          executionCandidate: snapshot ? approvals.readExecutionCandidate({ actor: reviewer }) : null,
         };
       },
     });
-    return Object.freeze({ production, tick: executor.tick, close: approvals.close });
+    const production = Object.freeze({
+      executionsEnabled: true,
+      createRequestHandler({ readSession, resolveActor }) {
+        return createPhotoProductionApi({ readSession, resolveActor, commands });
+      },
+      readState: commands.readState,
+    });
+    return Object.freeze({ commands, production, tick: executor.tick, close: approvals.close });
   } catch (error) {
     approvals.close();
     throw error;
