@@ -9,6 +9,24 @@ const evidenceCredential = /^[a-zA-Z0-9._~-]{20,8192}$/;
 const positiveInt = value => Number.isSafeInteger(value) && value > 0;
 const validDigest = value => typeof value === 'string' && sha256.test(value);
 
+export function photoStageProof(verified, approval) {
+  const { commit, runId, artifactId, zipSha256, inputsManifestSha256 } = approval;
+  if (!verified || verified.repository !== repository || verified.repositoryId !== repositoryId ||
+      verified.runId !== runId || verified.commit !== commit || verified.attempt !== 1 ||
+      verified.artifactId !== artifactId || verified.zipSha256 !== zipSha256 ||
+      !validDigest(zipSha256) || !validDigest(inputsManifestSha256) ||
+      verified.artifactName !== `site-${commit}-1` || !Array.isArray(verified.shardJobIds) ||
+      verified.shardJobIds.length !== 6 || new Set(verified.shardJobIds).size !== 6 ||
+      !verified.shardJobIds.every(positiveInt)) {
+    throw new Error('Verified Photo evidence differs from the approved release');
+  }
+  return {
+    repositoryId, commit, runId, artifactId, archiveSha256: zipSha256, inputsManifestSha256,
+    branch: 'main', workflowPath, attempt: 1, allRequiredJobsPassed: true,
+    protectedHead: true, terminalSuccess: true,
+  };
+}
+
 // The trusted publisher worker supplies approval, credentials, and private scratch storage.
 // The injected Photo verifier checks protected main, CI, and the downloaded ZIP.
 export function createPhotoEvidenceAdapter({ verifyPhotoPublisherEvidence, readApprovedReceipt,
@@ -35,8 +53,6 @@ export function createPhotoEvidenceAdapter({ verifyPhotoPublisherEvidence, readA
           !validDigest(approval.inputsManifestSha256)) {
         throw new Error('The Photo preview request differs from the approved release receipt');
       }
-      const { inputsManifestSha256 } = approval;
-
       let token;
       try {
         token = await readEvidenceCredential();
@@ -59,19 +75,7 @@ export function createPhotoEvidenceAdapter({ verifyPhotoPublisherEvidence, readA
             approvedArtifact: { id: artifactId, zipSha256: archiveSha256 },
           });
         } catch { throw new Error('Photo CI and archive verification failed'); }
-        if (!verified || verified.repository !== repository || verified.repositoryId !== repositoryId ||
-            verified.runId !== runId || verified.commit !== commit || verified.attempt !== 1 ||
-            verified.artifactId !== artifactId || verified.zipSha256 !== archiveSha256 ||
-            verified.artifactName !== `site-${commit}-1` || !Array.isArray(verified.shardJobIds) ||
-            verified.shardJobIds.length !== 6 || new Set(verified.shardJobIds).size !== 6 ||
-            !verified.shardJobIds.every(positiveInt)) {
-          throw new Error('Verified Photo evidence differs from the approved release');
-        }
-        return {
-          repositoryId, commit, runId, artifactId, archiveSha256, inputsManifestSha256,
-          branch: 'main', workflowPath, attempt: 1, allRequiredJobsPassed: true,
-          protectedHead: true, terminalSuccess: true,
-        };
+        return photoStageProof(verified, approval);
       } finally { await cleanupScratchDirectory(scratch); }
     },
   });
