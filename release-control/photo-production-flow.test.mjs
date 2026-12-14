@@ -168,6 +168,7 @@ test('one approved hybrid request recovers from an uncertain dispatch after veri
   }
 
   await restart();
+  assert.equal(host.refreshBrowserObservation, undefined);
   const state = () => host.production.readState({ targetId: 'photo-preview', actor: admin });
   server = createServer(async (incoming, response) => {
     if (!await handler(incoming, response)) response.writeHead(404).end();
@@ -259,4 +260,109 @@ test('one approved hybrid request recovers from an uncertain dispatch after veri
   assert.deepEqual((await state()).latestExecution, verified);
   assert.equal(await host.tick(), null);
   assert.equal(dispatches, 1);
+});
+
+const candidateInput = { targetId: 'photo-preview', runId: source.runId, artifactId: source.artifactId, sha256: source.zipSha256 };
+
+function nativeSnapshot(observedAt) {
+  const stageRequestId = `photo-${'4'.repeat(64)}`;
+  const staged = { name: preview.name.replace(/108$/, '109'), version: published.version,
+    message: `Cheaply Photo release ${'7'.repeat(32)}` };
+  const restored = { ...preview, name: preview.name.replace(/108$/, '110'), message: `Cheaply Photo rollback ${'8'.repeat(32)}` };
+  return {
+    observedAt, publisherIdle: true,
+    approval: structuredClone(photoApproval),
+    source: { ...source, protectedHead: true, attempt: 1, allRequiredJobsPassed: true },
+    rehearsal: { ...source, stageRequestId, rollbackRequestId: `photo-${'5'.repeat(64)}`, rollbackOf: stageRequestId,
+      staged, restored, currentPreview: restored, verified: true },
+    live: { originsVerified: true, receipt: liveBaseline, commit: liveCommit, version: liveVersion },
+    authority: { fresh: true, active: 'cheaply-git', phase: null, pending: null, hostHostingGrant: true,
+      githubHostingGrant: false, exclusiveIam: true, liveRevision: liveCommit, liveRelease: liveBaseline.name, intentVersion: 4 },
+  };
+}
+
+async function backgroundFlow(t) {
+  const parent = await realpath(tmpdir());
+  const directory = await mkdtemp(join(parent, 'photo-background-flow-'));
+  let time = start;
+  let readCount = 0;
+  let publishCount = 0;
+  let observed = () => nativeSnapshot(time);
+  const host = await createPhotoProductionFlow({ backgroundObservation: true,
+    databasePath: join(directory, 'reviews.sqlite'), lockDirectory: directory, now: () => time,
+    readObservation() { readCount++; return observed(); },
+    verifyOperator: () => admin,
+    native: {
+      applyPromotion() { publishCount++; },
+      verifyPromotion: () => ({ commit: source.commit, version: source.version, origins: liveOrigins, live: published }),
+    },
+  });
+  t.after(async () => {
+    host.close();
+    assert.equal(dirname(await realpath(directory)), parent);
+    assert.match(basename(directory), /^photo-background-flow-/);
+    await rm(directory, { recursive: true, force: true });
+  });
+  return { host, readState: () => host.production.readState({ targetId: 'photo-preview', actor: admin }),
+    advance(ms) { time += ms; }, reads: () => readCount, publishes: () => publishCount,
+    setObservation(reader) { observed = reader; }, restoreObservation() { observed = () => nativeSnapshot(time); } };
+}
+
+test('browser operations use a completed observation for less than 55 seconds from its source timestamp', async t => {
+  const flow = await backgroundFlow(t);
+  const { host } = flow;
+  const pending = Promise.withResolvers();
+  flow.setObservation(() => pending.promise);
+  const refresh = host.refreshBrowserObservation();
+  assert.equal(host.refreshBrowserObservation(), refresh);
+  assert.equal((await flow.readState()).reviewCandidate, null);
+  await assert.rejects(() => host.commands.review({ body: candidateInput, actor: admin }), { code: 'evidence-unavailable' });
+  assert.equal(flow.reads(), 1);
+
+  const snapshot = nativeSnapshot(start);
+  flow.advance(54_999);
+  pending.resolve(snapshot);
+  assert.equal(await refresh, true);
+  snapshot.source.commit = '0'.repeat(40);
+  assert.equal((await flow.readState()).reviewCandidate?.commit, source.commit);
+  const review = await host.commands.review({ body: candidateInput, actor: admin });
+  assert.equal(review.commit, source.commit);
+
+  flow.advance(1);
+  assert.equal((await flow.readState()).reviewCandidate, null);
+  const approval = { targetId: 'photo-preview', reviewId: review.id, digest: review.digest };
+  await assert.rejects(() => host.commands.approve({ body: approval, actor: admin }), { code: 'evidence-unavailable' });
+  assert.equal(flow.reads(), 1);
+});
+
+test('failed refresh clears the browser cache and an executor failure cannot fall back to a cached observation', async t => {
+  const flow = await backgroundFlow(t);
+  const { host } = flow;
+  assert.equal(await host.refreshBrowserObservation(), true);
+  flow.setObservation(() => { throw new Error('test provider unavailable'); });
+  assert.equal(await host.refreshBrowserObservation(), false);
+  assert.equal((await flow.readState()).reviewCandidate, null);
+  assert.equal(flow.reads(), 2);
+
+  flow.restoreObservation();
+  assert.equal(await host.refreshBrowserObservation(), true);
+  const review = await host.commands.review({ body: candidateInput, actor: admin });
+  const body = { targetId: 'photo-preview', reviewId: review.id, digest: review.digest };
+  const approval = { body, actor: admin };
+  assert.equal((await host.commands.approve(approval)).status, 'approved');
+  assert.deepEqual(await host.commands.enqueue(approval), { reviewId: review.id, status: 'queued', created: true });
+  assert.deepEqual(await host.commands.enqueue(approval), { reviewId: review.id, status: 'queued', created: false });
+  assert.equal(flow.reads(), 3);
+
+  flow.setObservation(() => undefined);
+  await assert.rejects(() => host.tick(), /Current Photo production evidence could not be verified/);
+  assert.equal(flow.reads(), 4);
+  assert.equal(flow.publishes(), 0);
+  assert.equal((await flow.readState()).latestExecution.status, 'queued');
+
+  flow.advance(1);
+  flow.restoreObservation();
+  assert.equal((await host.tick()).status, 'verified');
+  assert.equal(flow.reads(), 5);
+  assert.equal(flow.publishes(), 1);
 });
