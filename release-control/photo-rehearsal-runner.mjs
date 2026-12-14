@@ -81,7 +81,8 @@ export async function createPhotoRehearsalRunner({
       readJson(join(store, 'stage-intent.json')),
     ]);
     const historical = photoRehearsalOutcome({
-      claim: { ...claim, action: 'stage-preview' }, approval, intent: stageIntent,
+      claim: { ...claim, action: 'stage-preview', requestId: claim.rollbackOf, rollbackOf: null, phase: 'armed' },
+      approval, intent: stageIntent,
       report: protectedStageReceipt, now,
     });
     if (stagedReceipt?.requestId !== claim.rollbackOf || stagedReceipt.action !== 'stage-preview' ||
@@ -147,5 +148,16 @@ export async function createPhotoRehearsalRunner({
   return Object.freeze({
     applyPreview(claim) { return execute(claim, false); },
     reconcile(claim) { return execute(claim, true); },
+    async readProtectedStage(claim) {
+      if (claim?.action !== 'restore-baseline' || !requestId(claim.rollbackOf)) {
+        throw new Error('Photo restore requires an exact historical stage');
+      }
+      const approval = await readJson(pinnedApproval, approvalSha256);
+      checkPhotoRehearsalApproval(claim, approval);
+      const store = join(root, claim.rollbackOf);
+      await requireStore(store, claim.rollbackOf);
+      await requireApproval(store, approval);
+      return readStage(store, claim, approval);
+    },
   });
 }
