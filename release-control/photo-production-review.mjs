@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { pdfPreviewRollbackProof } from './pdf-preview-acceptance.mjs';
 
 const target = 'photo-production';
 const reviewLifetime = 5 * 60_000;
@@ -18,6 +19,11 @@ const positiveInt = value => Number.isSafeInteger(value) && value > 0;
 const sameId = (a, b) => a?.name === b?.name && a?.version === b?.version;
 const sameReceipt = (a, b) => sameId(a, b) && a?.message === b?.message;
 
+export function photoProductionPublisher(value = 'cheaply-git') {
+  if (value !== 'cheaply-git' && value !== 'github-hybrid') throw new Error('Unsupported Photo production publisher');
+  return value;
+}
+
 export function photoProductionReviewer(actor) {
   if (!positiveInt(actor?.id) || !matches(account, actor.name) || actor.repositoryAdmin !== true) {
     throw new Error('Production approval requires the verified Photo repository administrator');
@@ -33,10 +39,45 @@ function hostingReceipt(value, allowedRelease) {
   return { name: value.name, version: value.version, message: value.message };
 }
 
+function bindPhotoRehearsal(snapshot, approval, usePlan) {
+  const baseline = hostingReceipt(approval.previewBaseline, previewRelease);
+  if (usePlan && snapshot.previewPlan) {
+    const observed = snapshot.previewPlan;
+    if (observed.verified !== true || !sameReceipt(observed.currentPreview, baseline) ||
+        observed.commit !== approval.baselineCommit || observed.version !== approval.baselineVersion ||
+        !matches(commitSha, observed.commit) || !matches(appVersion, observed.version)) {
+      throw new Error('Photo hybrid requires the exact verified preview baseline');
+    }
+    const identity = JSON.stringify([approval.commit, approval.runId, approval.artifactId, approval.zipSha256, baseline]);
+    const allocated = action => `photo-${createHash('sha256').update(`github-hybrid:${action}:${identity}`).digest('hex')}`;
+    return { preview: baseline, stageRequestId: allocated('stage'), rollbackRequestId: allocated('restore'),
+      rehearsalPlan: { baselineCommit: observed.commit, baselineVersion: observed.version } };
+  }
+  const { rehearsal } = snapshot;
+  const preview = hostingReceipt(rehearsal?.staged, previewRelease);
+  const restored = hostingReceipt(rehearsal?.restored, previewRelease);
+  if (rehearsal.verified !== true || !matches(requestId, rehearsal.stageRequestId) ||
+      !matches(requestId, rehearsal.rollbackRequestId) || rehearsal.rollbackRequestId === rehearsal.stageRequestId ||
+      rehearsal.rollbackOf !== rehearsal.stageRequestId || rehearsal.commit !== approval.commit ||
+      rehearsal.version !== approval.version || rehearsal.zipSha256 !== approval.zipSha256 ||
+      rehearsal.inputsManifestSha256 !== approval.inputsManifestSha256 ||
+      preview.name === baseline.name || preview.version === baseline.version ||
+      restored.name === preview.name || restored.name === baseline.name || restored.version !== baseline.version ||
+      !sameReceipt(restored, rehearsal.currentPreview) ||
+      !/^Cheaply Photo release [a-f0-9]{32}$/.test(preview.message) ||
+      !/^Cheaply Photo rollback [a-f0-9]{32}$/.test(restored.message)) {
+    throw new Error('Photo production requires a verified stage and exact preview rollback');
+  }
+  return { preview, restored, stageRequestId: rehearsal.stageRequestId, rollbackRequestId: rehearsal.rollbackRequestId };
+}
+
 // The host supplies these observations independently of the browser. The
 // completed rehearsal is checked with rehearse.verify_completed_rehearsal.
 function bindObservedPhoto(snapshot, now) {
-  const { approval, source, rehearsal, live, authority, observedAt, publisherIdle } = snapshot ?? {};
+  const { approval, source, live, authority, observedAt, publisherIdle } = snapshot ?? {};
+  const publisher = photoProductionPublisher(snapshot?.publisher);
+  const githubPublishes = publisher === 'github-hybrid';
+  const pdfRollback = githubPublishes ? pdfPreviewRollbackProof(snapshot.pdfRollback) : undefined;
   if (!Number.isSafeInteger(observedAt) || observedAt > now || now - observedAt >= observationLifetime ||
       publisherIdle !== true) {
     throw new Error('Photo production requires a fresh observation and an idle publisher');
@@ -48,37 +89,24 @@ function bindObservedPhoto(snapshot, now) {
       sourceFields.some(key => approval[key] !== source[key])) {
     throw new Error('Photo production requires the exact passing protected-main artifact');
   }
-  const preview = hostingReceipt(rehearsal?.staged, previewRelease);
-  const restored = hostingReceipt(rehearsal.restored, previewRelease);
-  const previewBaseline = hostingReceipt(approval.previewBaseline, previewRelease);
-  if (rehearsal.verified !== true || !matches(requestId, rehearsal.stageRequestId) ||
-      !matches(requestId, rehearsal.rollbackRequestId) || rehearsal.rollbackRequestId === rehearsal.stageRequestId ||
-      rehearsal.rollbackOf !== rehearsal.stageRequestId || rehearsal.commit !== approval.commit ||
-      rehearsal.version !== approval.version || rehearsal.zipSha256 !== approval.zipSha256 ||
-      rehearsal.inputsManifestSha256 !== approval.inputsManifestSha256 ||
-      preview.name === previewBaseline.name || preview.version === previewBaseline.version ||
-      restored.name === preview.name || restored.name === previewBaseline.name || restored.version !== previewBaseline.version ||
-      !sameReceipt(restored, rehearsal.currentPreview) ||
-      !/^Cheaply Photo release [a-f0-9]{32}$/.test(preview.message) ||
-      !/^Cheaply Photo rollback [a-f0-9]{32}$/.test(restored.message)) {
-    throw new Error('Photo production requires a verified stage and exact preview rollback');
-  }
+  const { preview, ...rehearsal } = bindPhotoRehearsal(snapshot, approval, githubPublishes);
   const liveBaseline = hostingReceipt(live?.receipt, liveRelease);
   if (live.originsVerified !== true || !matches(commitSha, live.commit) || !matches(appVersion, live.version) ||
       liveBaseline.name !== approval.liveRelease || liveBaseline.version !== approval.liveVersion ||
-      authority?.fresh !== true || authority.active !== 'cheaply-git' || authority.phase !== null ||
-      authority.pending !== null || authority.githubHostingGrant !== false || authority.hostHostingGrant !== true ||
+      authority?.fresh !== true || authority.active !== (githubPublishes ? 'github' : 'cheaply-git') || authority.phase !== null ||
+      authority.pending !== null || authority.githubHostingGrant !== githubPublishes || authority.hostHostingGrant !== !githubPublishes ||
       authority.exclusiveIam !== true || authority.liveRevision !== live.commit || authority.liveRelease !== liveBaseline.name ||
       !Number.isSafeInteger(authority.intentVersion) || authority.intentVersion < 0) {
-    throw new Error('Photo live baseline or exclusive Cheaply Git authority could not be verified');
+    throw new Error('Photo live baseline or exclusive publisher authority could not be verified');
   }
   return {
     authorization: {
       ...Object.fromEntries(sourceFields.map(key => [key, approval[key]])),
       preview, liveBaseline, liveBaselineCommit: live.commit, liveBaselineVersion: live.version,
     },
-    restored, stageRequestId: rehearsal.stageRequestId, rollbackRequestId: rehearsal.rollbackRequestId,
+    ...rehearsal,
     authorityVersion: authority.intentVersion,
+    ...(githubPublishes ? { publisher, pdfRollback } : {}),
   };
 }
 
@@ -100,14 +128,15 @@ export function preparePhotoProductionReview({ snapshot, actor, now = Date.now }
     target, id: randomUUID(), issuedAt, expiresAt: issuedAt + reviewLifetime,
     actor: photoProductionReviewer(actor), bound: bindObservedPhoto(snapshot, issuedAt),
   };
-  const { authorization, restored } = record.bound;
+  const { authorization, restored, rehearsalPlan } = record.bound;
   return {
     record,
     review: {
       id: record.id, target, digest: reviewDigest(record), expiresAt: record.expiresAt,
       ...candidateOf(authorization),
       liveCommit: authorization.liveBaselineCommit, liveVersion: authorization.liveBaselineVersion,
-      previewRestoredRelease: restored.name,
+      ...(rehearsalPlan ? { publisher: 'github-hybrid', previewBaselineRelease: authorization.preview.name }
+        : { previewRestoredRelease: restored.name }),
     },
   };
 }

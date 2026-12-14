@@ -19,7 +19,7 @@ const reviewableActions = new Set(['stage-preview', 'restore-baseline', 'approve
 const reviewIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const commitPattern = /^[a-f0-9]{40}$/;
 const digestPattern = /^[a-f0-9]{64}$/;
-const restoredPreviewPattern = /^sites\/photoeditor-cheaply\/channels\/r730-photo-rehearsal\/releases\/[1-9][0-9]{0,20}$/;
+const previewReleasePattern = /^sites\/photoeditor-cheaply\/channels\/r730-photo-rehearsal\/releases\/[1-9][0-9]{0,20}$/;
 const liveReleasePattern = /^sites\/photoeditor-cheaply\/channels\/live\/releases\/[1-9][0-9]{0,20}$/;
 const liveVersionPattern = /^sites\/photoeditor-cheaply\/versions\/[a-f0-9]{16}$/;
 const receiptStatuses = new Map([
@@ -252,7 +252,12 @@ async function openReview(target, action) {
     confirm.textContent = 'Confirm approval';
     fact(reviewFacts, 'Live version', production.liveVersion, true);
     fact(reviewFacts, 'Live commit', production.liveCommit, true);
-    fact(reviewFacts, 'Restored preview release', production.previewRestoredRelease, true);
+    if (production.publisher === 'github-hybrid') {
+      fact(reviewFacts, 'Preview baseline', production.previewBaselineRelease, true);
+      fact(reviewFacts, 'Workflow', 'GitHub will stage the candidate and restore the preview baseline before publishing.');
+    } else {
+      fact(reviewFacts, 'Restored preview release', production.previewRestoredRelease, true);
+    }
     fact(reviewFacts, 'Approval expires', new Date(production.expiresAt).toLocaleTimeString());
   }
   review.showModal();
@@ -279,6 +284,14 @@ function post(path, body, headers = {}) {
   });
 }
 
+function validPreviewReview({ publisher, previewBaselineRelease, previewRestoredRelease }) {
+  if (publisher === 'github-hybrid') {
+    return matches(previewReleasePattern, previewBaselineRelease) && previewRestoredRelease === undefined;
+  }
+  return (publisher === undefined || publisher === 'cheaply-git') && previewBaselineRelease === undefined &&
+    matches(previewReleasePattern, previewRestoredRelease);
+}
+
 async function fetchProductionReview(selection, candidate) {
   setActionBusy(true);
   setNotice('Checking production approval evidence…');
@@ -291,7 +304,7 @@ async function fetchProductionReview(selection, candidate) {
         !Number.isSafeInteger(value.expiresAt) || value.expiresAt <= Date.now() ||
         !['version', 'commit', 'runId', 'artifactId', 'sha256'].every(key => value[key] === candidate[key]) ||
         typeof value.liveVersion !== 'string' || !value.liveVersion ||
-        !/^[a-f0-9]{40}$/.test(value.liveCommit) || !restoredPreviewPattern.test(value.previewRestoredRelease)) {
+        !/^[a-f0-9]{40}$/.test(value.liveCommit) || !validPreviewReview(value)) {
       throw new Error('Review evidence did not match');
     }
     setNotice('');

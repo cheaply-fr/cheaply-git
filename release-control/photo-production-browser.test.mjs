@@ -21,6 +21,12 @@ const review = {
   liveVersion: '0.2.2064',
   previewRestoredRelease: 'sites/photoeditor-cheaply/channels/r730-photo-rehearsal/releases/123',
 };
+const hybridReview = {
+  ...review,
+  previewRestoredRelease: undefined,
+  publisher: 'github-hybrid',
+  previewBaselineRelease: 'sites/photoeditor-cheaply/channels/r730-photo-rehearsal/releases/122',
+};
 const reviewRequest = { targetId, runId: candidate.runId, artifactId: candidate.artifactId, sha256: candidate.sha256 };
 const approvalRequest = { targetId, reviewId: review.id, digest: review.digest };
 const execution = { ...candidate, reviewId: review.id, digest: review.digest };
@@ -150,6 +156,35 @@ test('Photo production approval and publishing have separate confirmations', {
   await t.test('a review for a different artifact cannot be confirmed', async t => {
     const { page, posts, unexpected } = await openFixture(t, browser, {
       productionReview: { ...review, artifactId: candidate.artifactId + 1 },
+    });
+    await page.getByRole('button', { name: 'Approve production', exact: true }).click();
+    await page.locator('#notice').filter({ hasText: /could not verify the production review/i }).waitFor();
+    assert.equal(await page.getByRole('dialog').isVisible(), false);
+    assert.deepEqual(posts, [{ path: `${api}/production/review`, csrf: csrfToken, body: reviewRequest }]);
+    assert.deepEqual(unexpected, []);
+  });
+
+  await t.test('a hybrid review shows the approved preview baseline and separate approval', async t => {
+    const { page, posts, unexpected } = await openFixture(t, browser, { productionReview: hybridReview });
+    await page.getByRole('button', { name: 'Approve production', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByText('Preview baseline', { exact: true }).waitFor();
+    await dialog.getByText(hybridReview.previewBaselineRelease, { exact: true }).waitFor();
+    await dialog.getByText('GitHub will stage the candidate and restore the preview baseline before publishing.',
+      { exact: true }).waitFor();
+    assert.equal(await dialog.getByText('Restored preview release', { exact: true }).count(), 0);
+    await dialog.getByRole('button', { name: 'Confirm approval', exact: true }).click();
+    await page.locator('#notice').getByText('Production approval recorded.', { exact: true }).waitFor();
+    assert.deepEqual(posts, [
+      { path: `${api}/production/review`, csrf: csrfToken, body: reviewRequest },
+      { path: `${api}/production/approvals`, csrf: csrfToken, body: approvalRequest },
+    ]);
+    assert.deepEqual(unexpected, []);
+  });
+
+  await t.test('a hybrid review cannot substitute a live release for its preview baseline', async t => {
+    const { page, posts, unexpected } = await openFixture(t, browser, {
+      productionReview: { ...hybridReview, previewBaselineRelease: verified.live.name },
     });
     await page.getByRole('button', { name: 'Approve production', exact: true }).click();
     await page.locator('#notice').filter({ hasText: /could not verify the production review/i }).waitFor();

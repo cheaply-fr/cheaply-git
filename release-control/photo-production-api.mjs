@@ -9,7 +9,7 @@ const reviewId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-
 const csrfSecret = /^[\x21-\x7e]{16,512}$/;
 const jsonType = /^application\/json(?:;\s*charset=utf-8)?$/i;
 const reviewFields = ['id', 'target', 'digest', 'expiresAt', 'version', 'commit', 'runId', 'artifactId', 'sha256',
-  'liveCommit', 'liveVersion', 'previewRestoredRelease'];
+  'liveCommit', 'liveVersion', 'previewRestoredRelease', 'publisher', 'previewBaselineRelease'];
 const statuses = new Map([
   ['method-not-allowed', 405], ['origin-rejected', 403], ['json-required', 415], ['length-required', 411],
   ['body-too-large', 413], ['sign-in-required', 401], ['csrf-rejected', 403], ['invalid-request', 400],

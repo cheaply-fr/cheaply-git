@@ -1,6 +1,6 @@
 import { isAbsolute } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { photoProductionReviewer, preparePhotoProductionReview } from './photo-production-review.mjs';
+import { photoProductionPublisher, photoProductionReviewer, preparePhotoProductionReview } from './photo-production-review.mjs';
 import { withPublisherHostLock } from './publisher-host-lock.mjs';
 
 const scope = Object.freeze({ repositoryId: 3, targetId: 'photo-preview' });
@@ -39,6 +39,7 @@ function exactIntent(intent) {
 const protectedRequest = open => deepFreeze({
   reviewId: open.record.id, stageRequestId: open.record.bound.stageRequestId,
   rollbackRequestId: open.record.bound.rollbackRequestId, authorization: structuredClone(open.authorization),
+  ...(open.record.bound.rehearsalPlan ? { rehearsalPlan: structuredClone(open.record.bound.rehearsalPlan) } : {}),
 });
 
 // Trusted host adapter for one approved production promotion. Recording an
@@ -47,8 +48,9 @@ const protectedRequest = open => deepFreeze({
 // lock, and claims the approval durably before one reviewed provider call.
 // A claimed approval is never applied again. Only read-only readback resolves it.
 export function createPhotoProductionExecutor({
-  approvals, lockDirectory, readSnapshot, verifyOperator, applyPromotion, verifyPromotion, now = Date.now,
+  approvals, lockDirectory, readSnapshot, verifyOperator, applyPromotion, verifyPromotion, publisher, now = Date.now,
 } = {}) {
+  const selectedPublisher = photoProductionPublisher(publisher);
   if (typeof lockDirectory !== 'string' || !isAbsolute(lockDirectory) ||
       storeMethods.some(method => typeof approvals?.[method] !== 'function') ||
       [readSnapshot, verifyOperator, applyPromotion, verifyPromotion, now]
@@ -66,6 +68,7 @@ export function createPhotoProductionExecutor({
   function readApproval({ reviewId, digest }) {
     const open = stored(() => approvals.readOpen());
     if (open?.record?.id !== reviewId || open.digest !== digest || open.record.target !== 'photo-production' ||
+        (open.record.bound?.publisher ?? 'cheaply-git') !== selectedPublisher ||
         !Number.isSafeInteger(open.approvedAt) || (open.claimedAt !== null && !Number.isSafeInteger(open.claimedAt)) ||
         !Number.isSafeInteger(open.record.actor?.id) || typeof open.record.actor.name !== 'string' ||
         !isDeepStrictEqual(open.authorization, open.record.bound?.authorization)) {

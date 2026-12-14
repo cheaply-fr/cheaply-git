@@ -74,6 +74,40 @@ test('assembles the exact approved stage, restored preview and live authority in
   assert.notEqual(snapshot.live.receipt, inputs.hosting.live);
 });
 
+test('hybrid binds the planned rehearsal and verified PDF rollback before GitHub publishing', () => {
+  const inputs = verifiedInputs();
+  const pdfVersion = `sites/cheaply-pdf-preview/versions/${'a'.repeat(16)}`;
+  Object.assign(inputs, {
+    publisher: 'github-hybrid',
+    pdfRollback: {
+      stageRelease: 'sites/cheaply-pdf-preview/channels/r730-signed/releases/101',
+      restoredRelease: 'sites/cheaply-pdf-preview/channels/r730-signed/releases/102',
+      baselineVersion: pdfVersion, restoredVersion: pdfVersion,
+    },
+    verifiedPreview: { preview: inputs.approval.previewBaseline, commit: inputs.approval.baselineCommit,
+      version: inputs.approval.baselineVersion,
+      origin: 'https://photoeditor-cheaply--r730-photo-rehearsal-rkkwki5x.web.app' },
+  });
+  inputs.hosting.preview = inputs.approval.previewBaseline;
+  Object.assign(inputs.authority, { active: 'github', githubHostingGrant: true, hostHostingGrant: false });
+  Object.assign(inputs.iam, { githubHostingUpdateGranted: true, cheaplyGitHostingUpdateGranted: false,
+    exclusiveGithubPublisherGrant: true, exclusiveHostPublisherGrant: false });
+  const snapshot = assemblePhotoProductionObservation(inputs);
+  const { record, review } = preparePhotoProductionReview({ snapshot, actor, now });
+  assert.equal(record.bound.publisher, 'github-hybrid');
+  assert.equal(review.publisher, 'github-hybrid');
+  assert.equal(review.previewBaselineRelease, inputs.approval.previewBaseline.name);
+  assert.equal(review.previewRestoredRelease, undefined);
+  assert.equal(record.bound.authorization.preview.name, inputs.approval.previewBaseline.name);
+  assert.deepEqual(record.bound.rehearsalPlan, { baselineCommit: inputs.approval.baselineCommit,
+    baselineVersion: inputs.approval.baselineVersion });
+  assert.deepEqual(record.bound, preparePhotoProductionReview({ snapshot, actor, now }).record.bound);
+  for (const change of [{ pdfRollback: undefined }, { authority: { ...inputs.authority, hostHostingGrant: true } },
+    { verifiedPreview: { ...inputs.verifiedPreview, commit: '0'.repeat(40) } }]) {
+    assert.throws(() => assemblePhotoProductionObservation({ ...inputs, ...change }));
+  }
+});
+
 test('refuses source drift and a restore without exact durable stage lineage', () => {
   for (const change of [
     inputs => { inputs.sourceProof.protectedHead = false; },
