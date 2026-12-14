@@ -5,6 +5,7 @@ const operator = document.querySelector('#operator');
 const refresh = document.querySelector('#refresh');
 const review = document.querySelector('#review');
 const reviewTitle = document.querySelector('#review-title');
+const reviewNotice = document.querySelector('#review-notice');
 const reviewFacts = document.querySelector('#review-facts');
 const confirm = document.querySelector('#confirm');
 const actions = new Map([
@@ -14,6 +15,9 @@ const actions = new Map([
   ['promote-production', 'Promote to production'],
   ['rollback-production', 'Roll back production'],
 ]);
+const reviewableActions = new Set(['stage-preview', 'restore-baseline', 'approve-production']);
+const reviewIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const restoredPreviewPattern = /^sites\/photoeditor-cheaply\/channels\/r730-photo-rehearsal\/releases\/[1-9][0-9]{0,20}$/;
 const receiptStatuses = new Map([
   ['queued', 'Queued'],
   ['claimed', 'Publisher running'],
@@ -63,7 +67,6 @@ function validCandidate(candidate) {
 
 function candidateFor(target, action) {
   if (action === 'restore-baseline') return target.rollbackCandidate;
-  if (action === 'rollback-production') return target.productionRollbackCandidate;
   return target.candidate;
 }
 
@@ -145,7 +148,7 @@ function targetPanel(target) {
 
   const footer = node('div', '', 'panel-footer');
   const available = state.csrfToken && typeof target.id === 'string' && Array.isArray(target.allowedActions) && !awaitingPublisher(target)
-    ? [...new Set(target.allowedActions)].filter(action => actions.has(action) && validCandidate(candidateFor(target, action)))
+    ? [...new Set(target.allowedActions)].filter(action => reviewableActions.has(action) && validCandidate(candidateFor(target, action)))
     : [];
   if (available.includes('restore-baseline')) {
     const rollback = node('section', '', 'receipt');
@@ -168,22 +171,110 @@ function targetPanel(target) {
   return article;
 }
 
-function openReview(target, action) {
+async function openReview(target, action) {
   const candidate = candidateFor(target, action);
-  if (busy || !state?.csrfToken || awaitingPublisher(target) ||
+  if (busy || review.open || !state?.csrfToken || awaitingPublisher(target) ||
       !target.allowedActions.includes(action) || !validCandidate(candidate)) return;
-  const { runId, artifactId, sha256, version, commit } = candidate;
-  reviewedRequest = { targetId: target.id, action, runId, artifactId, sha256 };
+  const { runId, artifactId, sha256 } = candidate;
+  const selection = { targetId: target.id, runId, artifactId, sha256 };
+  const production = action === 'approve-production'
+    ? await fetchProductionReview(selection, candidate)
+    : undefined;
+  if (action === 'approve-production' && !production) return;
+
+  reviewedRequest = production
+    ? { action, targetId: target.id, reviewId: production.id, digest: production.digest, expiresAt: production.expiresAt }
+    : { ...selection, action };
   reviewTitle.textContent = actions.get(action);
-  confirm.textContent = 'Submit request';
+  confirm.textContent = production ? 'Confirm approval' : 'Submit request';
+  reviewNotice.hidden = true;
   reviewFacts.replaceChildren();
   fact(reviewFacts, 'Repository', target.repository);
-  fact(reviewFacts, 'Version', version, true);
-  fact(reviewFacts, 'Commit', commit, true);
-  fact(reviewFacts, 'CI run', runId, true);
-  fact(reviewFacts, 'Artifact', artifactId, true);
-  fact(reviewFacts, 'SHA-256', sha256, true);
+  reviewFacts.append(...evidenceFacts(candidate).children);
+  if (production) {
+    fact(reviewFacts, 'Live version', production.liveVersion, true);
+    fact(reviewFacts, 'Live commit', production.liveCommit, true);
+    fact(reviewFacts, 'Restored preview release', production.previewRestoredRelease, true);
+    fact(reviewFacts, 'Approval expires', new Date(production.expiresAt).toLocaleTimeString());
+  }
   review.showModal();
+}
+
+function setActionBusy(value) {
+  busy = value;
+  refresh.disabled = value;
+  targets.querySelectorAll('button').forEach(button => { button.disabled = value; });
+  if (value) clearTimeout(pollTimer);
+}
+
+function post(path, body, headers = {}) {
+  return fetch(`${API}${path}`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      'X-CSRF-Token': state.csrfToken,
+      ...headers,
+    },
+    body,
+  });
+}
+
+async function fetchProductionReview(selection, candidate) {
+  setActionBusy(true);
+  setNotice('Checking production approval evidence…');
+  try {
+    const response = await post('/production/review', JSON.stringify(selection));
+    if (!response.ok) throw new Error('Review unavailable');
+    const value = await response.json();
+    if (value?.target !== 'photo-production' || !reviewIdPattern.test(value.id) ||
+        !/^[a-f0-9]{64}$/.test(value.digest) ||
+        !Number.isSafeInteger(value.expiresAt) || value.expiresAt <= Date.now() ||
+        !['version', 'commit', 'runId', 'artifactId', 'sha256'].every(key => value[key] === candidate[key]) ||
+        typeof value.liveVersion !== 'string' || !value.liveVersion ||
+        !/^[a-f0-9]{40}$/.test(value.liveCommit) || !restoredPreviewPattern.test(value.previewRestoredRelease)) {
+      throw new Error('Review evidence did not match');
+    }
+    setNotice('');
+    return value;
+  } catch {
+    setNotice('Could not verify the production review. Refresh the release evidence and try again.', true);
+  } finally {
+    setActionBusy(false);
+    schedulePoll();
+  }
+}
+
+async function submitProductionApproval({ targetId, reviewId, digest, expiresAt, retry }) {
+  if (!retry && expiresAt <= Date.now()) {
+    setNotice('The production review expired. Open a fresh review.', true);
+    return;
+  }
+  setActionBusy(true);
+  try {
+    const response = await post('/production/approvals', JSON.stringify({ targetId, reviewId, digest }));
+    if (response.status >= 500) throw new Error('Approval outcome unavailable');
+    if (!response.ok) {
+      setNotice('Cheaply Git did not accept the approval. Refresh the release evidence and open a fresh review.', true);
+      return;
+    }
+    const approval = await response.json();
+    if (approval?.reviewId !== reviewId || approval.status !== 'approved' ||
+        !Number.isSafeInteger(approval.approvedAt) || approval.approvedAt <= 0) {
+      throw new Error('Approval receipt did not match');
+    }
+    setActionBusy(false);
+    await loadState('Production approval recorded.');
+  } catch {
+    reviewedRequest = { action: 'approve-production', targetId, reviewId, digest, expiresAt, retry: true };
+    reviewNotice.textContent = 'The approval outcome is unknown. Confirm again to retry this same approval.';
+    reviewNotice.hidden = false;
+    review.showModal();
+  } finally {
+    setActionBusy(false);
+    schedulePoll();
+  }
 }
 
 function schedulePoll() {
@@ -278,26 +369,15 @@ async function loadState(message = '', background = false) {
 async function submitRequest(request) {
   if (busy || !request || !state?.csrfToken) return;
   const target = state.targets.find(value => value.id === request.targetId);
-  if (!target || awaitingPublisher(target)) return;
-  busy = true;
-  clearTimeout(pollTimer);
-  refresh.disabled = true;
-  targets.querySelectorAll('button').forEach(button => { button.disabled = true; });
+  if (!target || awaitingPublisher(target) || !target.allowedActions?.includes(request.action)) return;
+  if (request.action === 'approve-production') return submitProductionApproval(request);
+  if (!reviewableActions.has(request.action)) return;
+  setActionBusy(true);
   const requestBody = JSON.stringify(request);
   let message;
   try {
     if (!requestKeys.has(requestBody)) requestKeys.set(requestBody, crypto.randomUUID());
-    const response = await fetch(`${API}/requests`, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        'X-CSRF-Token': state.csrfToken,
-        'Idempotency-Key': requestKeys.get(requestBody),
-      },
-      body: requestBody,
-    });
+    const response = await post('/requests', requestBody, { 'Idempotency-Key': requestKeys.get(requestBody) });
     if (response.ok) {
       const receipt = await response.json();
       if (receipt?.status !== 'queued' || receipt.action !== request.action ||
