@@ -335,6 +335,17 @@ test('browser operations use a completed observation for less than 55 seconds fr
   assert.equal(flow.reads(), 1);
 });
 
+test('browser operations expire when a verified dependency expires earlier than the cache', async t => {
+  const flow = await backgroundFlow(t);
+  flow.setObservation(() => ({ ...nativeSnapshot(start), validUntil: start + 500 }));
+  assert.equal(await flow.host.refreshBrowserObservation(), true);
+  flow.advance(499);
+  assert.equal((await flow.readState()).reviewCandidate?.commit, source.commit);
+  flow.advance(1);
+  assert.equal((await flow.readState()).reviewCandidate, null);
+  assert.equal(flow.reads(), 1);
+});
+
 test('failed refresh clears the browser cache and an executor failure cannot fall back to a cached observation', async t => {
   const flow = await backgroundFlow(t);
   const { host } = flow;

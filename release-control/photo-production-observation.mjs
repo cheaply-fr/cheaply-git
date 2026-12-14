@@ -46,7 +46,8 @@ export function assemblePhotoProductionObservation({
       sourceProof.terminalSuccess !== true || sourceProof.allRequiredJobsPassed !== true) {
     throw new Error('Production observation lacks the exact protected Photo run');
   }
-  if (!(Date.parse(hosting?.previewExpiresAt) > checkedAt)) throw new Error('Photo preview has expired');
+  const previewDeadline = Date.parse(hosting?.previewExpiresAt);
+  if (!(previewDeadline > checkedAt)) throw new Error('Photo preview has expired');
   let previewEvidence;
   if (githubPublishes && verifiedPreview) {
     if (!sameReceipt(verifiedPreview.preview, prior) || !sameReceipt(hosting.preview, prior) ||
@@ -105,7 +106,8 @@ export function assemblePhotoProductionObservation({
 
   const approved = pick(approval, approvalFields);
   return {
-    observedAt, publisherIdle, ...(githubPublishes ? { publisher: selectedPublisher, pdfRollback: pdfPreviewRollbackProof(pdfRollback) } : {}),
+    observedAt, validUntil: Math.min(previewDeadline, authorityTime + 120_000),
+    publisherIdle, ...(githubPublishes ? { publisher: selectedPublisher, pdfRollback: pdfPreviewRollbackProof(pdfRollback) } : {}),
     approval: { ...approved, previewBaseline: fullReceipt(prior) },
     source: { ...pick(sourceProof, ['repositoryId', 'commit', 'runId', 'artifactId', 'inputsManifestSha256',
       'attempt', 'protectedHead', 'allRequiredJobsPassed']), version: approval.version, zipSha256: sourceProof.archiveSha256 },

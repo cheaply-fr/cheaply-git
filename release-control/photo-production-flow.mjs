@@ -45,8 +45,10 @@ export async function createPhotoProductionFlow({ publisher, databasePath, lockD
   function isFreshBrowserObservation(snapshot) {
     const time = now();
     const observedAt = snapshot?.observedAt;
+    const validUntil = snapshot?.validUntil;
     return Number.isSafeInteger(time) && Number.isSafeInteger(observedAt) && observedAt > 0 &&
-      observedAt <= time && time - observedAt < browserObservationLifetime;
+      observedAt <= time && time - observedAt < browserObservationLifetime &&
+      (validUntil === undefined || (Number.isSafeInteger(validUntil) && time < validUntil));
   }
 
   function refreshBrowserObservation() {

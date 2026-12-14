@@ -74,11 +74,12 @@ function bindPhotoRehearsal(snapshot, approval, usePlan) {
 // The host supplies these observations independently of the browser. The
 // completed rehearsal is checked with rehearse.verify_completed_rehearsal.
 function bindObservedPhoto(snapshot, now) {
-  const { approval, source, live, authority, observedAt, publisherIdle } = snapshot ?? {};
+  const { approval, source, live, authority, observedAt, validUntil, publisherIdle } = snapshot ?? {};
   const publisher = photoProductionPublisher(snapshot?.publisher);
   const githubPublishes = publisher === 'github-hybrid';
   const pdfRollback = githubPublishes ? pdfPreviewRollbackProof(snapshot.pdfRollback) : undefined;
   if (!Number.isSafeInteger(observedAt) || observedAt > now || now - observedAt >= observationLifetime ||
+      (validUntil !== undefined && (!Number.isSafeInteger(validUntil) || now >= validUntil)) ||
       publisherIdle !== true) {
     throw new Error('Photo production requires a fresh observation and an idle publisher');
   }
