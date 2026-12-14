@@ -10,15 +10,18 @@ const digestPattern = /^[a-f0-9]{64}$/;
 const appVersionPattern = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 const site = 'photoeditor-cheaply';
 const liveRelease = /^sites\/photoeditor-cheaply\/channels\/live\/releases\/[1-9][0-9]{0,20}$/;
+const liveReceiptRelease = /^sites\/photoeditor-cheaply\/(?:channels\/live\/)?releases\/([1-9][0-9]{0,20})$/;
 const previewRelease = /^sites\/photoeditor-cheaply\/channels\/r730-photo-rehearsal\/releases\/[1-9][0-9]{0,20}$/;
 const hostingVersion = /^sites\/photoeditor-cheaply\/versions\/[a-f0-9]{16}$/;
 const previewMessage = /^Cheaply Photo release [a-f0-9]{32}$/;
+const productionMessage = /^Cheaply Photo production release [a-f0-9]{32}$/;
 const pdfChannel = 'sites/cheaply-pdf-preview/channels/r730-signed';
 const pdfRelease = /^sites\/cheaply-pdf-preview\/channels\/r730-signed\/releases\/[1-9][0-9]{0,20}$/;
 const pdfVersion = /^sites\/cheaply-pdf-preview\/versions\/[a-f0-9]{16}$/;
 const origins = Object.freeze(['https://photoeditor-cheaply.web.app', 'https://photoeditor.cheaply.fr']);
 const workflow = 'ci-cd.yml';
 const githubRuns = 'https://github.com/cheaply-fr/pixelforge-photo-editor/actions/runs/';
+const interrupted = new Set(['failure', 'cancelled', 'timed_out']);
 const lease = 60 * 60_000;
 const maxBytes = 64 * 1024;
 const requestFields = ['reviewId', 'stageRequestId', 'rollbackRequestId', 'authorization'];
@@ -28,7 +31,7 @@ const authorizationFields = [...sourceFields, 'preview', 'liveBaseline', 'liveBa
 const releaseFields = ['name', 'version', 'message'];
 const pdfFields = ['stageRelease', 'restoredRelease', 'baselineVersion', 'restoredVersion'];
 
-const matches = (pattern, value) => typeof value === 'string' && pattern.test(value);
+const matches = (pattern, value) => typeof value === 'string' && pattern.exec(value)?.[0] === value;
 const positiveInt = value => Number.isSafeInteger(value) && value > 0;
 const serialize = value => Buffer.from(JSON.stringify(value) + '\n', 'utf8');
 
@@ -145,13 +148,18 @@ function checkHandoff(bytes, approved, now) {
   } catch { throw new Error('Protected Photo hybrid handoff differs from the exact approved request'); }
 }
 
-function verifiedGithubRun(run, reviewId, notBefore, notAfter, now) {
+function verifiedGithubRun(run, reviewId, notBefore, notAfter, now, verifyInterrupted) {
   const createdAt = typeof run?.created_at === 'string' ? Date.parse(run.created_at) : NaN;
+  const acceptableConclusion = run?.conclusion === 'success' ||
+    (verifyInterrupted && run?.publisherReached === true && interrupted.has(run.conclusion));
   if (!positiveInt(run?.id) || run.path !== `.github/workflows/${workflow}` || run.event !== 'workflow_dispatch' ||
-      run.head_branch !== 'main' || run.run_attempt !== 1 || run.status !== 'completed' || run.conclusion !== 'success' ||
+      run.head_branch !== 'main' || !matches(commitPattern, run.head_sha) ||
+      run.run_attempt !== 1 || run.status !== 'completed' || !acceptableConclusion ||
       run.display_title !== `PixelForge hybrid ${reviewId}` || run.html_url !== githubRuns + run.id ||
       !Number.isSafeInteger(createdAt) || createdAt < notBefore || createdAt >= notAfter || createdAt > now) {
-    throw new Error('The exact first-attempt GitHub Photo workflow success could not be verified');
+    throw new Error(verifyInterrupted
+      ? 'The exact first-attempt GitHub Photo publisher execution could not be verified'
+      : 'The exact first-attempt GitHub Photo workflow success could not be verified');
   }
 }
 
@@ -169,14 +177,33 @@ function verifiedPublication(report, authorization) {
     live: { name: live.name, version: live.version } };
 }
 
+function recordedPublication(report, expected, authorization) {
+  const { reviewId, handoffSha256, photoCommit, photoVersion, githubRunId, githubCommit } = expected;
+  const live = report?.live;
+  const release = matches(liveReceiptRelease, live?.name) ? liveReceiptRelease.exec(live.name) : null;
+  if (!release || report.schemaVersion !== 1 || report.requestId !== reviewId || report.handoffSha256 !== handoffSha256 ||
+      report.photoCommit !== photoCommit || report.photoVersion !== photoVersion ||
+      report.githubRunId !== githubRunId || report.githubRunAttempt !== 1 || report.githubCommit !== githubCommit ||
+      report.liveRelease !== live.name || report.liveHostingVersion !== live.version ||
+      !matches(productionMessage, live.message) || report.liveReleaseMessage !== live.message) {
+    throw new Error('The protected Photo production receipt differs from the original execution');
+  }
+  // The verifier reads the pinned live channel. Normalize Hosting's
+  // site-scoped alias only after binding the release to that verified claim.
+  return verifiedPublication({ ...report, live: { ...live,
+    name: `sites/${site}/channels/live/releases/${release[1]}` } }, authorization);
+}
+
 // Invoke only from the existing trusted Photo production executor. Its durable
 // claim, operator check and authority policy precede this provider selection.
 export async function createPhotoGithubHybridPublisher({
-  handoffRoot, readPdfRollbackProof, dispatchWorkflow, readGithubRun, readPublishedHosting, now = Date.now,
+  handoffRoot, readPdfRollbackProof, dispatchWorkflow, readGithubRun, readPublishedHosting, verifyRecordedPromotion, now = Date.now,
 } = {}) {
+  const verifyInterrupted = typeof verifyRecordedPromotion === 'function';
   if (typeof handoffRoot !== 'string' || !isAbsolute(handoffRoot) ||
-      [readPdfRollbackProof, dispatchWorkflow, readGithubRun, readPublishedHosting, now]
-        .some(callback => typeof callback !== 'function')) {
+      [readPdfRollbackProof, dispatchWorkflow, readGithubRun, now].some(callback => typeof callback !== 'function') ||
+      (verifyRecordedPromotion !== undefined && !verifyInterrupted) ||
+      (!verifyInterrupted && typeof readPublishedHosting !== 'function')) {
     throw new TypeError('Photo hybrid publishing requires protected handoff storage and trusted callbacks');
   }
   if (!(await lstat(handoffRoot)).isDirectory()) throw new Error('Expected the protected Photo hybrid handoff directory');
@@ -221,10 +248,21 @@ export async function createPhotoGithubHybridPublisher({
       const notAfter = checkHandoff(bytes, request, clock());
       const notBefore = notAfter - lease;
       let run;
-      try { run = await readGithubRun({ reviewId: request.reviewId, notBefore, notAfter }); }
+      try {
+        run = await readGithubRun({ reviewId: request.reviewId, notBefore, notAfter,
+          ...(verifyInterrupted ? { allowInterrupted: true } : {}) });
+      }
       catch { throw new Error('The exact GitHub Photo workflow run could not be read'); }
-      verifiedGithubRun(run, request.reviewId, notBefore, notAfter, clock());
+      verifiedGithubRun(run, request.reviewId, notBefore, notAfter, clock(), verifyInterrupted);
       const { repositoryId, commit, version } = request.authorization;
+      if (verifyInterrupted) {
+        const expected = { reviewId: request.reviewId, handoffSha256: createHash('sha256').update(bytes).digest('hex'),
+          photoCommit: commit, photoVersion: version, githubRunId: run.id, githubCommit: run.head_sha };
+        let report;
+        try { report = await verifyRecordedPromotion(expected); }
+        catch { throw new Error('The protected Photo production intent could not be verified'); }
+        return recordedPublication(report, expected, request.authorization);
+      }
       let report;
       try {
         report = await readPublishedHosting({ reviewId: request.reviewId, repositoryId, project: site,

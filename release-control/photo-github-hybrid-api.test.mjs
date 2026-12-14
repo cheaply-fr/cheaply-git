@@ -31,6 +31,14 @@ function exactJob(overrides) {
     conclusion: 'success', labels: ['self-hosted', 'Windows', 'photo-github-publish'], ...overrides };
 }
 
+function publishSteps(conclusion = 'success') {
+  return ['Validate hybrid dispatch inputs', 'Checkout protected GitHub revision', 'Verify the approved Cheaply Git handoff',
+    'Authenticate to Google Cloud', 'Complete the approved Photo release'].map((name, index) => ({
+    name, number: index + 2, status: 'completed', conclusion: index === 4 ? conclusion : 'success',
+    started_at: `2026-12-14T01:30:0${index}.000-08:00`,
+  }));
+}
+
 function listRuns(...workflow_runs) {
   return Response.json({ total_count: workflow_runs.length, workflow_runs });
 }
@@ -95,7 +103,7 @@ test('reconciles an exact first successful publish job in the handoff window aft
   const { api, calls } = fixture(listRuns(exactRun({ display_title: 'CI' }), exactRun()),
     listJobs(exactJob(), { id: 502, name: 'Legacy validation', status: 'completed', conclusion: 'skipped' }));
   assert.deepEqual(await api.readGithubRun(conditions), { id, path: '.github/workflows/ci-cd.yml',
-    event: 'workflow_dispatch', head_branch: 'main', run_attempt: 1, status: 'completed', conclusion: 'success',
+    event: 'workflow_dispatch', head_branch: 'main', head_sha, run_attempt: 1, status: 'completed', conclusion: 'success',
     display_title, html_url, created_at: created });
   assert.equal(calls.length, 2);
   const search = new URL(calls[0].url);
@@ -106,6 +114,43 @@ test('reconciles an exact first successful publish job in the handoff window aft
   assert.ok(calls.every(({ options }) => options.method === 'GET' && options.redirect === 'error'));
 });
 
+test('exposes an interrupted first attempt only when its isolated job reached the publisher', async () => {
+  for (const conclusion of ['failure', 'cancelled', 'timed_out']) {
+    const run = exactRun({ conclusion });
+    const job = exactJob({ conclusion, steps: publishSteps(conclusion) });
+    const { api, calls } = fixture(listRuns(run), listJobs(job));
+    const result = await api.readGithubRun({ ...conditions, allowInterrupted: true });
+    assert.equal(result.conclusion, conclusion);
+    assert.equal(result.publisherReached, true);
+    assert.equal(result.head_sha, head_sha);
+    assert.equal(calls.length, 2);
+    assert.ok(calls.every(({ options }) => options.method === 'GET'));
+  }
+  const { api } = fixture(listRuns(exactRun({ conclusion: 'failure' })), listJobs(exactJob({ steps: publishSteps() })));
+  assert.equal((await api.readGithubRun({ ...conditions, allowInterrupted: true })).publisherReached, true);
+});
+
+test('refuses interrupted releases without the exact proof that promotion started', async () => {
+  const steps = publishSteps('failure');
+  for (const job of [
+    exactJob({ conclusion: 'cancelled' }),
+    exactJob({ conclusion: 'failure', steps: steps.slice(0, -1) }),
+    exactJob({ conclusion: 'failure', steps: [...steps, steps.at(-1)] }),
+    exactJob({ conclusion: 'failure', steps: steps.map((step, index) => index === 1 ? { ...step, conclusion: 'skipped' } : step) }),
+    exactJob({ conclusion: 'failure', steps: steps.map((step, index) => index === 2 ? { ...step, number: 12 } : step) }),
+    exactJob({ conclusion: 'failure', steps: steps.map((step, index) => index === 4 ? { ...step, started_at: null } : step) }),
+    exactJob({ conclusion: 'skipped', steps }),
+    exactJob({ conclusion: 'failure', head_sha: '7'.repeat(40), steps }),
+  ]) {
+    const { api, calls } = fixture(listRuns(exactRun({ conclusion: 'failure' })), listJobs(job));
+    assert.equal(await api.readGithubRun({ ...conditions, allowInterrupted: true }), null);
+    assert.equal(calls.length, 2);
+  }
+  const cancelledBeforeRun = fixture(listRuns(exactRun({ conclusion: 'cancelled', run_attempt: 2 })));
+  assert.equal(await cancelledBeforeRun.api.readGithubRun({ ...conditions, allowInterrupted: true }), null);
+  assert.equal(cancelledBeforeRun.calls.length, 1);
+});
+
 test('ignores duplicate, expired, failed, untrusted, and rerun workflow records', async () => {
   const responseCases = [
     listRuns(exactRun(), exactRun({ id: 302 })), listRuns(exactRun({ run_attempt: 2 })),
@@ -113,6 +158,7 @@ test('ignores duplicate, expired, failed, untrusted, and rerun workflow records'
     listRuns(exactRun({ head_branch: 'other' })), listRuns(exactRun({ event: 'push' })),
     listRuns(exactRun({ path: '.github/workflows/ci-cd.yml@other' })), listRuns(exactRun({ repository: {} })),
     listRuns(exactRun({ head_repository: { full_name: 'other/pixelforge-photo-editor' } })),
+    listRuns(exactRun({ head_sha: null })), listRuns(exactRun({ head_sha: `${head_sha}\n` })),
     listRuns(exactRun({ created_at: '2026-12-14T08:59:59Z' })),
     listRuns(exactRun({ created_at: '2026-12-14T10:00:00Z' })),
   ];

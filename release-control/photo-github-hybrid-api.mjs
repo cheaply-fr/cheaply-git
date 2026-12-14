@@ -6,19 +6,28 @@ const runsUrl = `https://api.github.com/repos/${repository}/actions/runs`;
 const runPage = id => `https://github.com/${repository}/actions/runs/${id}`;
 const jobName = 'Publish Photo from Cheaply Git';
 const jobLabel = 'photo-github-publish';
+const publishSteps = [
+  'Validate hybrid dispatch inputs',
+  'Checkout protected GitHub revision',
+  'Verify the approved Cheaply Git handoff',
+  'Authenticate to Google Cloud',
+  'Complete the approved Photo release',
+];
+const interrupted = new Set(['failure', 'cancelled', 'timed_out']);
 const reviewPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const digestPattern = /^[a-f0-9]{64}$/;
 const commitPattern = /^[a-f0-9]{40}$/;
 const tokenPattern = /^[A-Za-z0-9._~-]{20,8192}$/;
 const jsonType = /^application\/json(?:;.*)?$/i;
 const utcTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+const stepTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 const recentMilliseconds = 7 * 24 * 60 * 60 * 1000;
 const responseBytes = 1024 * 1024;
 const pageSize = 100;
 const timeoutMilliseconds = 15_000;
 const unavailable = 'The PixelForge GitHub release connection is unavailable';
 
-const matches = (pattern, value) => typeof value === 'string' && pattern.test(value);
+const matches = (pattern, value) => typeof value === 'string' && pattern.exec(value)?.[0] === value;
 const positiveInt = value => Number.isSafeInteger(value) && value > 0;
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const utcSecond = milliseconds => new Date(Math.floor(milliseconds / 1000) * 1000)
@@ -58,14 +67,32 @@ function searchWindow(notBefore, notAfter, now) {
   return { first: utcSecond(notBefore), last: utcSecond(notAfter), notAfter };
 }
 
-function isSuccessfulPublish(run, title, { first, notAfter }) {
+function terminalPublish(run, title, { first, notAfter }, allowInterrupted) {
   return positiveInt(run?.id) && run.display_title === title &&
     [workflowPath, `${workflowPath}@main`, `${workflowPath}@refs/heads/main`].includes(run.path) &&
     run.repository?.full_name === repository && run.head_repository?.full_name === repository &&
     run.event === 'workflow_dispatch' && run.head_branch === 'main' && matches(commitPattern, run.head_sha) &&
-    run.run_attempt === 1 && run.status === 'completed' && run.conclusion === 'success' &&
+    run.run_attempt === 1 && run.status === 'completed' &&
+    (run.conclusion === 'success' || (allowInterrupted && interrupted.has(run.conclusion))) &&
     matches(utcTimestamp, run.created_at) && run.created_at >= first && Date.parse(run.created_at) < notAfter &&
     run.html_url === runPage(run.id);
+}
+
+function reachedPublisher(job, run) {
+  if (!Array.isArray(job.steps) || job.steps.length > pageSize) return false;
+  let lastNumber = 0;
+  for (const name of publishSteps) {
+    const steps = job.steps.filter(step => step?.name === name);
+    const [step] = steps;
+    if (steps.length !== 1 || !positiveInt(step.number) || step.number <= lastNumber ||
+        step.status !== 'completed' || !matches(stepTimestamp, step.started_at) ||
+        !(Date.parse(step.started_at) >= Date.parse(run.created_at)) ||
+        (step.conclusion !== 'success' && (name !== publishSteps.at(-1) || !interrupted.has(step.conclusion)))) {
+      return false;
+    }
+    lastNumber = step.number;
+  }
+  return true;
 }
 
 // Store the GitHub App installation credential in the trusted host only. This
@@ -116,8 +143,10 @@ export function createPhotoGithubHybridApi({ readToken, fetchImpl = globalThis.f
         return_run_details: true });
     },
 
-    async readGithubRun({ reviewId, notBefore, notAfter } = {}) {
-      if (!matches(reviewPattern, reviewId)) throw new TypeError('An exact PixelForge release review ID is required');
+    async readGithubRun({ reviewId, notBefore, notAfter, allowInterrupted = false } = {}) {
+      if (!matches(reviewPattern, reviewId) || typeof allowInterrupted !== 'boolean') {
+        throw new TypeError('An exact PixelForge release review ID is required');
+      }
       const window = searchWindow(notBefore, notAfter, now);
       const title = `PixelForge hybrid ${reviewId}`;
       const query = new URLSearchParams({ branch: 'main', event: 'workflow_dispatch',
@@ -127,7 +156,7 @@ export function createPhotoGithubHybridApi({ readToken, fetchImpl = globalThis.f
         return completePage(await boundedJson(response), 'workflow_runs').filter(run => run.display_title === title);
       });
       const [run] = matched;
-      if (matched.length !== 1 || !isSuccessfulPublish(run, title, window)) return null;
+      if (matched.length !== 1 || !terminalPublish(run, title, window, allowInterrupted)) return null;
 
       // The workflow can appear green when its publish job is skipped. Read
       // the actual first-attempt job and require its isolated publish label.
@@ -138,10 +167,16 @@ export function createPhotoGithubHybridApi({ readToken, fetchImpl = globalThis.f
       const publishJobs = jobs.filter(job => job.name === jobName);
       const [job] = publishJobs;
       if (publishJobs.length !== 1 || !positiveInt(job.id) || job.run_id !== run.id || job.head_sha !== run.head_sha ||
-          job.status !== 'completed' || job.conclusion !== 'success' || !Array.isArray(job.labels) ||
+          job.status !== 'completed' || !Array.isArray(job.labels) ||
           !job.labels.includes(jobLabel) || jobs.some(other => other !== job && other.conclusion !== 'skipped')) return null;
-      return Object.fromEntries(['id', 'path', 'event', 'head_branch', 'run_attempt', 'status', 'conclusion',
-        'display_title', 'html_url', 'created_at'].map(field => [field, field === 'path' ? workflowPath : run[field]]));
+      const needsStepEvidence = run.conclusion !== 'success';
+      if (needsStepEvidence
+        ? !allowInterrupted || (job.conclusion !== 'success' && !interrupted.has(job.conclusion)) || !reachedPublisher(job, run)
+        : job.conclusion !== 'success') return null;
+      return { id: run.id, path: workflowPath, event: run.event, head_branch: run.head_branch, head_sha: run.head_sha,
+        run_attempt: run.run_attempt, status: run.status, conclusion: run.conclusion,
+        display_title: run.display_title, html_url: run.html_url, created_at: run.created_at,
+        ...(needsStepEvidence ? { publisherReached: true } : {}) };
     },
   });
 }

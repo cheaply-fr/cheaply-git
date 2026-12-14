@@ -37,6 +37,7 @@ const issuedAt = Date.parse('2026-12-14T12:00:00Z');
 const expiresAt = issuedAt + 60 * 60_000;
 const githubRun = {
   id: 501, path: '.github/workflows/ci-cd.yml', event: 'workflow_dispatch', head_branch: 'main',
+  head_sha: '1'.repeat(40),
   run_attempt: 1, status: 'completed', conclusion: 'success', display_title: `PixelForge hybrid ${reviewId}`,
   html_url: 'https://github.com/cheaply-fr/pixelforge-photo-editor/actions/runs/501',
   created_at: '2026-12-14T12:00:00Z',
@@ -195,5 +196,88 @@ test('Photo hybrid requires both public origins and a new exact production Hosti
     const publisher = await createPhotoGithubHybridPublisher({ ...options, readPublishedHosting: () => report });
     await assert.rejects(publisher.verifyPromotion(request), /provider readback differs from the approved release/);
   }
+  assert.equal(calls.filter(([kind]) => kind === 'dispatch').length, 1);
+});
+
+function protectedReceipt(expected, liveName = hosting.live.name) {
+  const { reviewId: requestId, ...bound } = expected;
+  const live = { ...hosting.live, name: liveName, message: `Cheaply Photo production release ${'a'.repeat(32)}` };
+  return { schemaVersion: 1, requestId, ...bound, githubRunAttempt: 1,
+    liveRelease: live.name, liveHostingVersion: live.version, liveReleaseMessage: live.message, ...hosting, live };
+}
+
+test('a post-write release job failure can reconcile the original promotion after restart without another dispatch', async t => {
+  const { options, calls, path } = await fixture(t);
+  let observed = false;
+  const interruptedOptions = {
+    ...options,
+    now: () => expiresAt + 120_000,
+    async readGithubRun(input) {
+      calls.push(['run', input]);
+      return { ...githubRun, conclusion: 'failure', publisherReached: true };
+    },
+    async verifyRecordedPromotion(expected) {
+      calls.push(['verify', expected]);
+      if (!observed) throw new Error('injected missing production readback');
+      return protectedReceipt(expected, 'sites/photoeditor-cheaply/releases/1796902165212003');
+    },
+  };
+  const first = await createPhotoGithubHybridPublisher({ ...interruptedOptions, now: options.now,
+    async dispatchWorkflow(input) {
+      await options.dispatchWorkflow(input);
+      throw new Error('injected response loss after accepting the original dispatch');
+    },
+  });
+  await assert.rejects(first.applyPromotion(request), /dispatch outcome is uncertain/);
+
+  const afterRestart = await createPhotoGithubHybridPublisher(interruptedOptions);
+  await assert.rejects(afterRestart.verifyPromotion(request), /protected Photo production intent could not be verified/);
+  observed = true;
+  assert.deepEqual(await afterRestart.verifyPromotion(request), hosting);
+  await assert.rejects(afterRestart.applyPromotion(request), /Verify the original execution/);
+  const stored = await readFile(path);
+  const expected = { reviewId, handoffSha256: createHash('sha256').update(stored).digest('hex'),
+    photoCommit: request.authorization.commit, photoVersion: request.authorization.version,
+    githubRunId: githubRun.id, githubCommit: githubRun.head_sha };
+  assert.deepEqual(calls, [
+    ['pdf', { channel: pdfChannel }],
+    ['dispatch', { workflow: 'ci-cd.yml', ref: 'main', inputs: {
+      photo_hybrid_request: reviewId, photo_hybrid_sha256: expected.handoffSha256,
+    } }, stored],
+    ['run', { reviewId, notBefore: issuedAt, notAfter: expiresAt, allowInterrupted: true }], ['verify', expected],
+    ['run', { reviewId, notBefore: issuedAt, notAfter: expiresAt, allowInterrupted: true }], ['verify', expected],
+  ]);
+});
+
+test('the protected verifier must independently confirm the immutable claim and both origins on green and red runs', async t => {
+  const { options, calls } = await fixture(t);
+  await (await createPhotoGithubHybridPublisher(options)).applyPromotion(request);
+  const interrupted = { ...githubRun, conclusion: 'cancelled', publisherReached: true };
+  for (const run of [{ ...interrupted, publisherReached: false }, { ...interrupted, head_sha: 'main' }]) {
+    const publisher = await createPhotoGithubHybridPublisher({ ...options, readGithubRun: () => run,
+      verifyRecordedPromotion: () => assert.fail('No protected read without exact GitHub proof') });
+    await assert.rejects(publisher.verifyPromotion(request), /first-attempt GitHub Photo publisher execution/);
+  }
+  for (const report of [
+    { handoffSha256: '0'.repeat(64) }, { githubRunId: 502 }, { githubCommit: request.authorization.commit },
+    { githubRunAttempt: 2 }, { requestId: 'other' }, { liveReleaseMessage: 'other operation' },
+    { liveRelease: request.authorization.liveBaseline.name },
+  ]) {
+    const publisher = await createPhotoGithubHybridPublisher({ ...options, readGithubRun: () => interrupted,
+      verifyRecordedPromotion: expected => ({ ...protectedReceipt(expected), ...report }) });
+    await assert.rejects(publisher.verifyPromotion(request), /protected Photo production receipt differs/);
+  }
+  for (const report of [
+    { origins: [hosting.origins[0], hosting.origins[0]] },
+    { ...hosting, version: request.authorization.liveBaselineVersion },
+  ]) {
+    const publisher = await createPhotoGithubHybridPublisher({ ...options, readGithubRun: () => interrupted,
+      verifyRecordedPromotion: expected => ({ ...protectedReceipt(expected), ...report }) });
+    await assert.rejects(publisher.verifyPromotion(request), /differs from the approved release|production receipt differs/);
+  }
+  const publisher = await createPhotoGithubHybridPublisher({ ...options,
+    verifyRecordedPromotion: () => { throw new Error('injected unavailable protected journal'); } });
+  await assert.rejects(publisher.verifyPromotion(request), /protected Photo production intent could not be verified/);
+  assert.notEqual(calls.at(-1)?.[0], 'hosting');
   assert.equal(calls.filter(([kind]) => kind === 'dispatch').length, 1);
 });
