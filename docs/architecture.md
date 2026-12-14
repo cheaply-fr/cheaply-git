@@ -10,3 +10,11 @@
 | Maintain | Displays repository authority, CI evidence, and observed release state. A passing run and a verified deployment have separate status. |
 
 The reference configuration packages Gitea. Gateway, runners, publisher, and Maintain integration are separate platform components with different credentials and deployment lifecycles. The roadmap tracks their public packaging and end-to-end acceptance.
+
+## Browser-managed releases
+
+Cheaply Git administration owns deployment provider connections and publisher enrollment. Project settings own targets, credentials and operator roles for that repository. The release page submits authenticated deployment requests and displays receipts. The publisher separately resolves each request against protected CI and verifies the artifact before touching Hosting. General CI jobs receive neither Hosting credentials nor access to publisher state.
+
+Every request ties the operation to the repository, approved commit, CI run, artifact digest and current deployment baseline. Approval attaches to those exact values. If a browser loses the response, reopening the release shows the recorded request and receipt so the operator can reconcile it before sending another one.
+
+The browser assets for the release page are under `branding/public/assets/deployments/`. The gateway serves the page behind the same Cheaply Git sign-in and routes `/release-control/api/` to the authenticated controller. The page renders only actions returned by the controller, reviews the exact candidate before submission, and shows the returned request ID separately from a confirmed deployment receipt. The reference Compose configuration still needs the controller and authenticated route before these controls are available.

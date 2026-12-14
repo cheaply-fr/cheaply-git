@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Releases · Cheaply Git</title>
+  <link rel="icon" href="/assets/img/favicon.svg">
+  <link rel="stylesheet" href="/assets/deployments/releases.css">
+  <script type="module" src="/assets/deployments/releases.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="/" class="brand"><img src="/assets/img/cheaply-git-mark.svg" width="27" height="27" alt="">Cheaply Git</a>
+      <span class="topbar-divider"></span>
+      <span class="topbar-location">Administration / Releases</span>
+      <span id="operator" class="operator" hidden></span>
+    </div>
+  </header>
+  <main>
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Cheaply Git</a><span aria-hidden="true">/</span><span>Release control</span></nav>
+    <div class="page-title">
+      <div>
+        <h1>Release control</h1>
+        <p>Manage deployment targets and release verified builds.</p>
+      </div>
+      <button id="refresh" class="secondary" type="button">Refresh</button>
+    </div>
+    <p id="notice" class="notice" role="status">Checking release control availability…</p>
+    <div id="targets" aria-busy="true"></div>
+  </main>
+  <dialog id="review">
+    <form method="dialog" id="review-form">
+      <h2 id="review-title">Review deployment request</h2>
+      <dl id="review-facts" class="facts"></dl>
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" class="secondary" autofocus>Cancel</button>
+        <button id="confirm" type="submit" value="confirm">Submit request</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

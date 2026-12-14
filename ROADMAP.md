@@ -16,10 +16,16 @@ Operate Cheaply Git as an independent Git and software delivery service. Teams u
 | 6. Operational readiness | Add encrypted backups, full restore drills, capacity checks, monitoring, and a Maintain project view. Provide admin screens for scheduling backups and viewing maintenance and upgrade status. | Restore Git refs, database, packages, attachments and CI artifacts on a separate host. Show repository authority, runner health, CI state, and deployed revision independently. |
 | 7. Project cutover | Complete the Photo pilot, migrate other pilot projects individually, and retire GitHub replication or publishing only after each project has a verified recovery route. | Each project completes its normal changes, reviews, CI, releases and rollback entirely through Cheaply Git and its configured hosting provider. |
 
+## Verified release controls
+
+Cheaply Git administration lets a site administrator register a deployment provider and manage trusted publisher connections. Repository administrators use a deployment settings page to choose a target and connect or rotate its scoped credential. Operators use the repository’s release page to review the exact protected CI run, artifact and digest, then stage, roll back, approve or promote it as their role permits. Each action displays the requesting account, result and observed revision. Routine setup and release operations must work in the browser without access to the publisher host.
+
+The publisher independently checks repository identity, protected source, CI result, artifact digest and operator permissions before acting. A deployment target's credentials stay with the trusted publisher. The browser shows credential status and expiry without exposing existing values. A preview rollback restores the recorded baseline and displays the verified receipt before production approval becomes available.
+
 ## Deployment baseline verification
 
 A clean Compose installation served the browser setup form and accepted first-administrator creation through that form. The account persisted and the setup form stayed closed after container recreation. Repository and CI acceptance are tracked above.
 
 ## Photo pilot
 
-Photo has exercised private checkout and the WebAssembly SIMD preflight on an isolated runner. In its first run one shard failed during Git pack creation when the server ran out of task slots. The public baseline includes the proposed two-thread server limit. Full validation still requires six passing shards, a private artifact readback, staged deployment and rollback, production promotion, and browser verification of draft deletion.
+Photo completed all six protected CI shards on Cheaply Git and independently verified the private release artifact. Browser-managed target setup and publisher authorization remain open. The pilot must still stage the verified artifact from the release page, prove preview rollback, promote the approved version, and verify draft deletion on the live site.
