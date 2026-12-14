@@ -18,7 +18,7 @@ const positiveInt = value => Number.isSafeInteger(value) && value > 0;
 const sameId = (a, b) => a?.name === b?.name && a?.version === b?.version;
 const sameReceipt = (a, b) => sameId(a, b) && a?.message === b?.message;
 
-function actorIdentity(actor) {
+export function photoProductionReviewer(actor) {
   if (!positiveInt(actor?.id) || !matches(account, actor.name) || actor.repositoryAdmin !== true) {
     throw new Error('Production approval requires the verified Photo repository administrator');
   }
@@ -89,7 +89,7 @@ export function preparePhotoProductionReview({ snapshot, actor, now = Date.now }
   const issuedAt = now();
   const record = {
     target, id: randomUUID(), issuedAt, expiresAt: issuedAt + reviewLifetime,
-    actor: actorIdentity(actor), bound: bindObservedPhoto(snapshot, issuedAt),
+    actor: photoProductionReviewer(actor), bound: bindObservedPhoto(snapshot, issuedAt),
   };
   const { authorization, restored } = record.bound;
   return {
@@ -107,7 +107,7 @@ export function preparePhotoProductionReview({ snapshot, actor, now = Date.now }
 // The caller loads record from trusted storage and consumes its ID durably
 // under the publisher lock before forwarding the returned host authorization.
 export function authorizeReviewedPhotoProduction({ record, digest: submittedDigest, actor, snapshot, now = Date.now }) {
-  const approvedBy = actorIdentity(actor);
+  const approvedBy = photoProductionReviewer(actor);
   const approvedAt = now();
   if (record?.target !== target || !Number.isSafeInteger(record.issuedAt) || record.issuedAt > approvedAt ||
       record.expiresAt !== record.issuedAt + reviewLifetime || approvedAt >= record.expiresAt ||

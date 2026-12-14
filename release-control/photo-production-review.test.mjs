@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, readdir, rmdir, unlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { authorizeReviewedPhotoProduction, preparePhotoProductionReview } from './photo-production-review.mjs';
+import { openPhotoProductionApprovals } from './photo-production-approvals.mjs';
 
 const now = () => Date.parse('2026-12-14T01:00:00.000Z');
 const actor = { id: 8, name: 'ca-12345678-9abc-4def-8123-456789abcdef', repositoryAdmin: true };
@@ -82,4 +87,109 @@ test('approval binds the same authenticated operator, immutable review, and curr
   ]) {
     assert.throws(() => authorizeReviewedPhotoProduction({ ...request, ...invalid }));
   }
+});
+
+async function approvalsFixture(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'photo-production-approvals-'));
+  const databasePath = join(directory, 'production-approvals.sqlite');
+  const clients = new Set();
+  let time = now();
+  t.after(async () => {
+    for (const client of clients) client.close();
+    for (const file of await readdir(directory)) await unlink(join(directory, file));
+    await rmdir(directory);
+  });
+  return {
+    databasePath,
+    open() {
+      const client = openPhotoProductionApprovals({ databasePath, now: () => time });
+      clients.add(client);
+      return client;
+    },
+    close(client) { client.close(); clients.delete(client); },
+    advance(ms) { time += ms; },
+  };
+}
+
+test('approval and full evidence survive reopen, and a late lost-response retry returns the original receipt', async t => {
+  const fixture = await approvalsFixture(t);
+  let approvals = fixture.open();
+  const review = approvals.issue({ snapshot, actor });
+  const request = { reviewId: review.id, digest: review.digest, actor };
+  const recorded = approvals.approve({ ...request, snapshot });
+  assert.deepEqual(recorded, { reviewId: review.id, status: 'approved', approvedAt: now() });
+  const original = approvals.readOpen();
+  assert.equal(original.record.bound.rollbackRequestId, snapshot.rehearsal.rollbackRequestId);
+  assert.equal(original.record.bound.authorityVersion, snapshot.authority.intentVersion);
+  assert.equal(original.authorization.zipSha256, review.sha256);
+  fixture.close(approvals);
+  fixture.advance(10 * 60 * 1000);
+  approvals = fixture.open();
+  assert.deepEqual(approvals.approve(request), recorded);
+  assert.deepEqual(approvals.readOpen(), original);
+  assert.throws(() => approvals.approve({ ...request, actor: { ...actor, id: actor.id + 1 } }), /approver/);
+  assert.throws(() => approvals.approve({ ...request, actor: { ...actor, repositoryAdmin: false } }), /administrator/);
+  assert.throws(() => approvals.approve({ ...request, digest: 'd'.repeat(64) }), /approver/);
+});
+
+test('separate connections cannot approve two reviews concurrently and only exact live readback closes the first', async t => {
+  const fixture = await approvalsFixture(t);
+  const first = fixture.open();
+  const second = fixture.open();
+  const a = first.issue({ snapshot, actor });
+  const b = second.issue({ snapshot, actor });
+  const authorize = review => ({ reviewId: review.id, digest: review.digest, actor, snapshot });
+  first.approve(authorize(a));
+  assert.throws(() => second.approve(authorize(b)), /already open/);
+  assert.throws(() => second.issue({ snapshot, actor }), /already open/);
+  assert.equal(first.claimOpen(a.id), true);
+  assert.equal(second.claimOpen(a.id), false);
+  assert.equal(second.readOpen().claimedAt, now());
+  assert.throws(() => second.closeUnclaimed(a.id, 'evidence-changed'), /no longer unclaimed/);
+  const observed = {
+    live: { name: 'sites/photoeditor-cheaply/channels/live/releases/91', version: version('4') },
+    commit: source.commit, version: source.version,
+    origins: ['https://photoeditor-cheaply.web.app', 'https://photoeditor.cheaply.fr'],
+  };
+  assert.throws(() => second.recordVerified(a.id, { ...observed, origins: ['https://photoeditor.cheaply.fr'] }),
+    /readback differs/);
+  assert.throws(() => second.recordVerified(a.id, { ...observed, live: liveBaseline }),
+    /readback differs/);
+  const verified = second.recordVerified(a.id, observed);
+  assert.equal(verified.status, 'verified');
+  assert.deepEqual(first.recordVerified(a.id, observed), verified);
+  assert.throws(() => first.recordVerified(a.id, { ...observed, live: { ...observed.live, version: version('5') } }),
+    /immutable/);
+  assert.equal(first.readOpen(), null);
+});
+
+test('a superseded approval can close before claim, without losing the original audit receipt', async t => {
+  const fixture = await approvalsFixture(t);
+  const approvals = fixture.open();
+  const review = approvals.issue({ snapshot, actor });
+  const request = { reviewId: review.id, digest: review.digest, actor };
+  const accepted = approvals.approve({ ...request, snapshot });
+  approvals.closeUnclaimed(review.id, 'evidence-changed');
+  assert.equal(approvals.readOpen(), null);
+  assert.equal(approvals.claimOpen(review.id), false);
+  assert.deepEqual(approvals.approve(request), accepted);
+  const next = approvals.issue({ snapshot, actor });
+  assert.notEqual(next.id, review.id);
+});
+
+test('a failed authorization update leaves no partial approval or authorization', async t => {
+  const fixture = await approvalsFixture(t);
+  const approvals = fixture.open();
+  const review = approvals.issue({ snapshot, actor });
+  const request = { reviewId: review.id, digest: review.digest, actor, snapshot };
+  const failure = new DatabaseSync(fixture.databasePath);
+  try {
+    failure.exec(`CREATE TRIGGER reject_test_approval BEFORE UPDATE ON photo_production_reviews
+      BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END`);
+    assert.throws(() => approvals.approve(request), /fixture write failure/);
+    assert.equal(approvals.readOpen(), null);
+    failure.exec('DROP TRIGGER reject_test_approval');
+  } finally { failure.close(); }
+  assert.equal(approvals.approve(request).status, 'approved');
+  assert.equal(approvals.readOpen().record.id, review.id);
 });
