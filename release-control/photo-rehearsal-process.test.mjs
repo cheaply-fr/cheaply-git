@@ -7,6 +7,7 @@ import { createPhotoRehearsalProcess } from './photo-rehearsal-process.mjs';
 
 const commit = 'a'.repeat(40);
 const hosting = 'fixture-hosting-token-value';
+const hostingWriter = 'fixture-hosting-writer-token-value';
 const evidence = 'fixture-evidence-token-value';
 const observed = { verifiedCommit: commit, version: '0.3.20' };
 
@@ -28,6 +29,7 @@ async function fixture(t) {
   const config = {
     ...path, commit,
     readHostingToken: async () => { calls.push('hosting'); return hosting; },
+    readHostingWriteToken: async () => { calls.push('hosting-writer'); return hostingWriter; },
     readEvidenceToken: async () => { calls.push('evidence'); return evidence; },
     async execute(file, args, options) {
       calls.push({ file, args, options });
@@ -54,8 +56,8 @@ test('stage checks the reviewed checkout and gives only its short-lived credenti
   assert.deepEqual(python.args.slice(4), [
     join(path.publisher, 'rehearse.py'), 'stage', store, '--approval', path.approvalPath,
   ]);
-  assert.ok(python.args.every(value => !value.includes(hosting) && !value.includes(evidence)));
-  assert.equal(python.options.env.CHEAPLY_PHOTO_FIREBASE_ACCESS_TOKEN, hosting);
+  assert.ok(python.args.every(value => ![hosting, hostingWriter, evidence].some(token => value.includes(token))));
+  assert.equal(python.options.env.CHEAPLY_PHOTO_FIREBASE_ACCESS_TOKEN, hostingWriter);
   assert.equal(python.options.env.CHEAPLY_GIT_PHOTO_EVIDENCE_TOKEN, evidence);
   assert.equal(python.options.env.CHEAPLY_PHOTO_VERIFIED_INPUTS, path.verifiedInputs);
   assert.equal(python.options.shell, undefined);
@@ -69,6 +71,7 @@ test('verification and rollback leave the evidence credential untouched and sani
     const python = calls.at(-1);
     assert.deepEqual(python.args.slice(4), [join(path.publisher, 'rehearse.py'), action, store]);
     assert.equal(python.options.env.CHEAPLY_GIT_PHOTO_EVIDENCE_TOKEN, undefined);
+    assert.equal(python.options.env.CHEAPLY_PHOTO_FIREBASE_ACCESS_TOKEN, action === 'rollback' ? hostingWriter : hosting);
   }
   assert.ok(!calls.includes('evidence'));
   world.fail = true;
@@ -88,6 +91,15 @@ test('never obtains credentials for a wrong target, command, approval, or checko
     Object.assign(world, { commit, dirty: '', ignored: '' }, state);
     await assert.rejects(run({ action: 'verify-stage', store }), /differs from the reviewed source/);
   }
-  assert.ok(!calls.includes('hosting') && !calls.includes('evidence'));
   assert.ok(calls.every(call => call.file === path.git));
+});
+
+test('a Hosting reader does not authorize a stage or restore', async t => {
+  const { config, path, store, calls } = await fixture(t);
+  const run = await createPhotoRehearsalProcess({ ...config, readHostingWriteToken: async () => { throw new Error('writer expired'); } });
+  await assert.rejects(run({ action: 'stage', store, approvalPath: path.approvalPath }), /credentials are unavailable/);
+  await assert.rejects(run({ action: 'rollback', store }), /credentials are unavailable/);
+  assert.ok(calls.every(call => call.file === path.git));
+  assert.deepEqual(await run({ action: 'verify-stage', store }), observed);
+  assert.equal(calls.at(-1).options.env.CHEAPLY_PHOTO_FIREBASE_ACCESS_TOKEN, hosting);
 });

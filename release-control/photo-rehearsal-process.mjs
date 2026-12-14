@@ -9,6 +9,7 @@ const requestDirectory = /^photo-[a-f0-9]{64}$/;
 const commitPattern = /^[a-f0-9]{40}$/;
 const credentialPattern = /^[A-Za-z0-9._~-]{20,8192}$/;
 const publisherDirectory = 'infra/photo-publisher';
+const reviewedPaths = [publisherDirectory, 'scripts/fetch-models.mjs'];
 const bootstrap = 'import runpy,sys; from pathlib import Path; entry=sys.argv.pop(1); sys.path.insert(0,str(Path(entry).parent)); runpy.run_path(entry,run_name="__main__")';
 
 async function localPath(value, directory) {
@@ -32,10 +33,10 @@ async function credential(read) {
 // The controller and Gitea Actions never start a process or receive credentials.
 export async function createPhotoRehearsalProcess({
   checkout, commit, storeRoot, approvalPath, verifiedInputs, python, node, git,
-  readHostingToken, readEvidenceToken, execute = command,
+  readHostingToken, readHostingWriteToken, readEvidenceToken, execute = command,
 } = {}) {
   if (typeof commit !== 'string' || !commitPattern.test(commit) ||
-      [readHostingToken, readEvidenceToken, execute].some(value => typeof value !== 'function')) {
+      [readHostingToken, readHostingWriteToken, readEvidenceToken, execute].some(value => typeof value !== 'function')) {
     throw new Error('Photo rehearsal requires a pinned checkout and protected credential readers');
   }
   const [
@@ -65,12 +66,13 @@ export async function createPhotoRehearsalProcess({
       throw new Error('Expected the exact protected Photo rehearsal command');
     }
     if (await gitOutput(['rev-parse', '--verify', 'HEAD']) !== commit ||
-        await gitOutput(['status', '--porcelain', '--untracked-files=all', '--', publisherDirectory]) ||
-        await gitOutput(['ls-files', '--others', '--ignored', '--exclude-standard', '--', publisherDirectory])) {
+        await gitOutput(['status', '--porcelain', '--untracked-files=all', '--', ...reviewedPaths]) ||
+        await gitOutput(['ls-files', '--others', '--ignored', '--exclude-standard', '--', ...reviewedPaths])) {
       throw new Error('Photo rehearsal checkout differs from the reviewed source');
     }
     const args = ['-I', '-B', '-c', bootstrap, entry, action, join(releaseRoot, name)];
-    const childEnv = { ...env, CHEAPLY_PHOTO_FIREBASE_ACCESS_TOKEN: await credential(readHostingToken) };
+    const mutates = action === 'stage' || action === 'rollback';
+    const childEnv = { ...env, CHEAPLY_PHOTO_FIREBASE_ACCESS_TOKEN: await credential(mutates ? readHostingWriteToken : readHostingToken) };
     if (action === 'stage') {
       args.push('--approval', approval);
       childEnv.CHEAPLY_GIT_PHOTO_EVIDENCE_TOKEN = await credential(readEvidenceToken);
