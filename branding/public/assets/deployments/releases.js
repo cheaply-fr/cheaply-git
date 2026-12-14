@@ -135,7 +135,8 @@ function targetPanel(target) {
     receipt.append(node('h3', 'Latest receipt'), facts);
     fact(facts, 'Request', latestReceipt.requestId, true);
     fact(facts, 'Action', actions.get(latestReceipt.action));
-    fact(facts, 'Status', receiptStatuses.get(latestReceipt.status));
+    const statusLabel = target.latestReceipt === latestReceipt ? 'Status' : 'Last reported status';
+    fact(facts, statusLabel, receiptStatuses.get(latestReceipt.status));
     fact(facts, 'Revision', latestReceipt.commit, true);
     fact(facts, 'Requested by', latestReceipt.actor);
     if (latestReceipt.verifiedAt) fact(facts, 'Verified at', latestReceipt.verifiedAt);
@@ -200,7 +201,11 @@ function settleRequests(targets) {
   for (const target of targets) {
     const submitted = submittedRequests.get(target.id);
     const receipt = target.latestReceipt;
-    if (!submitted || receipt?.requestId !== submitted.requestId || !terminalStatuses.has(receipt.status)) continue;
+    if (!submitted || receipt?.requestId !== submitted.requestId || !receiptStatuses.has(receipt.status)) continue;
+    if (!terminalStatuses.has(receipt.status)) {
+      submittedRequests.set(target.id, { ...submitted, status: receipt.status });
+      continue;
+    }
     submittedRequests.delete(target.id);
     requestKeys.delete(submitted.requestBody);
     failed = receipt.status === 'failed-before-write';
