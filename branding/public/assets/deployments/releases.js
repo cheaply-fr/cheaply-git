@@ -14,11 +14,22 @@ const actions = new Map([
   ['promote-production', 'Promote to production'],
   ['rollback-production', 'Roll back production'],
 ]);
+const receiptStatuses = new Map([
+  ['queued', 'Queued'],
+  ['claimed', 'Publisher running'],
+  ['uncertain', 'Checking hosting outcome'],
+  ['verified', 'Verified on hosting'],
+  ['failed-before-write', 'Failed before publishing'],
+]);
+const terminalStatuses = new Set(['verified', 'failed-before-write']);
+const pollInterval = 5000;
 
 let state;
 let reviewedRequest;
 let busy = false;
+let pollTimer;
 const requestKeys = new Map();
+const submittedRequests = new Map();
 
 function node(tag, value = '', className = '') {
   const element = document.createElement(tag);
@@ -72,6 +83,18 @@ function targetSettings(path) {
   return url.origin === location.origin && url.pathname.startsWith('/release-control/') ? url.href : null;
 }
 
+function reportReceipt(target) {
+  const submitted = submittedRequests.get(target.id);
+  const receipt = target.latestReceipt;
+  if (!submitted || receipt?.requestId === submitted.requestId) return receipt;
+  return submitted;
+}
+
+function awaitingPublisher(target) {
+  const receipt = reportReceipt(target);
+  return receiptStatuses.has(receipt?.status) && !terminalStatuses.has(receipt.status);
+}
+
 function targetPanel(target) {
   const article = node('article', '', 'panel');
   const header = node('header', '', 'panel-header');
@@ -105,20 +128,22 @@ function targetPanel(target) {
   body.append(environment, evidence);
   article.append(body);
 
-  if (target.latestReceipt) {
+  const latestReceipt = reportReceipt(target);
+  if (latestReceipt) {
     const receipt = node('section', '', 'receipt');
     const facts = node('dl', '', 'facts');
     receipt.append(node('h3', 'Latest receipt'), facts);
-    fact(facts, 'Action', actions.get(target.latestReceipt.action));
-    fact(facts, 'Status', target.latestReceipt.status);
-    fact(facts, 'Revision', target.latestReceipt.commit, true);
-    fact(facts, 'Requested by', target.latestReceipt.actor);
-    fact(facts, 'Verified at', target.latestReceipt.verifiedAt);
+    fact(facts, 'Request', latestReceipt.requestId, true);
+    fact(facts, 'Action', actions.get(latestReceipt.action));
+    fact(facts, 'Status', receiptStatuses.get(latestReceipt.status));
+    fact(facts, 'Revision', latestReceipt.commit, true);
+    fact(facts, 'Requested by', latestReceipt.actor);
+    if (latestReceipt.verifiedAt) fact(facts, 'Verified at', latestReceipt.verifiedAt);
     article.append(receipt);
   }
 
   const footer = node('div', '', 'panel-footer');
-  const available = state.csrfToken && typeof target.id === 'string' && Array.isArray(target.allowedActions)
+  const available = state.csrfToken && typeof target.id === 'string' && Array.isArray(target.allowedActions) && !awaitingPublisher(target)
     ? [...new Set(target.allowedActions)].filter(action => actions.has(action) && validCandidate(candidateFor(target, action)))
     : [];
   if (available.includes('restore-baseline')) {
@@ -126,7 +151,11 @@ function targetPanel(target) {
     rollback.append(node('h3', 'Preview release to undo'), evidenceFacts(target.rollbackCandidate));
     article.append(rollback);
   }
-  if (!available.length) footer.append(node('p', 'No release actions are available for this target.', 'muted'));
+  if (awaitingPublisher(target)) {
+    footer.append(node('p', 'Waiting for the publisher. This page updates automatically.', 'muted'));
+  } else if (!available.length) {
+    footer.append(node('p', 'No release actions are available for this target.', 'muted'));
+  }
   for (const action of available) {
     const button = node('button', actions.get(action), action === 'stage-preview' ? '' : 'secondary');
     button.type = 'button';
@@ -140,7 +169,8 @@ function targetPanel(target) {
 
 function openReview(target, action) {
   const candidate = candidateFor(target, action);
-  if (busy || !state?.csrfToken || !target.allowedActions.includes(action) || !validCandidate(candidate)) return;
+  if (busy || !state?.csrfToken || awaitingPublisher(target) ||
+      !target.allowedActions.includes(action) || !validCandidate(candidate)) return;
   const { runId, artifactId, sha256, version, commit } = candidate;
   reviewedRequest = { targetId: target.id, action, runId, artifactId, sha256 };
   reviewTitle.textContent = actions.get(action);
@@ -155,18 +185,46 @@ function openReview(target, action) {
   review.showModal();
 }
 
-async function loadState(message = '') {
+function schedulePoll() {
+  clearTimeout(pollTimer);
+  if (!submittedRequests.size && !state?.targets.some(awaitingPublisher)) return;
+  pollTimer = setTimeout(() => {
+    if (busy || document.hidden || review.open) schedulePoll();
+    else void loadState('', true);
+  }, pollInterval);
+}
+
+function settleRequests(targets) {
+  let message = '';
+  let failed = false;
+  for (const target of targets) {
+    const submitted = submittedRequests.get(target.id);
+    const receipt = target.latestReceipt;
+    if (!submitted || receipt?.requestId !== submitted.requestId || !terminalStatuses.has(receipt.status)) continue;
+    submittedRequests.delete(target.id);
+    requestKeys.delete(submitted.requestBody);
+    failed = receipt.status === 'failed-before-write';
+    const outcome = failed ? 'failed before publishing' : 'was verified on hosting';
+    message = `Request ${receipt.requestId} ${outcome}.`;
+  }
+  return { message, failed };
+}
+
+async function loadState(message = '', background = false) {
   if (busy) return;
+  clearTimeout(pollTimer);
   busy = true;
-  state = undefined;
   refresh.disabled = true;
   targets.setAttribute('aria-busy', 'true');
-  targets.replaceChildren();
-  operator.hidden = true;
-  setNotice('Checking release control availability…');
+  if (!background) setNotice('Checking release control availability…');
+  let canPoll = true;
   try {
     const response = await fetch(`${API}/state`, { headers: { Accept: 'application/json' }, cache: 'no-store', credentials: 'same-origin' });
     if (response.status === 401) {
+      state = undefined;
+      canPoll = false;
+      targets.replaceChildren();
+      operator.hidden = true;
       const { loginUrl } = await response.json().catch(() => ({}));
       setNotice('Connect your Cheaply Git account to open release control.');
       if (loginUrl === '/release-control/auth/start') {
@@ -177,6 +235,10 @@ async function loadState(message = '') {
       return;
     }
     if (response.status === 403) {
+      state = undefined;
+      canPoll = false;
+      targets.replaceChildren();
+      operator.hidden = true;
       setNotice('Repository administrator access is required for release control.', true);
       return;
     }
@@ -184,14 +246,19 @@ async function loadState(message = '') {
     const value = await response.json();
     if (!Array.isArray(value.targets) || !value.operator?.name) throw new Error('Invalid response');
     state = value;
+    const settled = settleRequests(value.targets);
     operator.textContent = value.operator.name;
     operator.hidden = false;
     busy = false;
     targets.replaceChildren(...value.targets.map(targetPanel));
-    setNotice(message || (value.targets.length ? '' : 'No deployment targets are configured.'));
+    setNotice(settled.message || message || (value.targets.length ? '' : 'No deployment targets are configured.'),
+      settled.failed);
   } catch {
-    state = undefined;
-    targets.replaceChildren();
+    if (!background) {
+      state = undefined;
+      targets.replaceChildren();
+      operator.hidden = true;
+    }
     setNotice(message
       ? `${message} The release control service is currently unavailable.`
       : 'The release control service is currently unavailable.', true);
@@ -199,12 +266,16 @@ async function loadState(message = '') {
     busy = false;
     refresh.disabled = false;
     targets.setAttribute('aria-busy', 'false');
+    if (canPoll) schedulePoll();
   }
 }
 
 async function submitRequest(request) {
   if (busy || !request || !state?.csrfToken) return;
+  const target = state.targets.find(value => value.id === request.targetId);
+  if (!target || awaitingPublisher(target)) return;
   busy = true;
+  clearTimeout(pollTimer);
   refresh.disabled = true;
   targets.querySelectorAll('button').forEach(button => { button.disabled = true; });
   const requestBody = JSON.stringify(request);
@@ -224,7 +295,14 @@ async function submitRequest(request) {
     });
     if (response.ok) {
       const receipt = await response.json();
-      if (typeof receipt?.requestId !== 'string' || !receipt.requestId) throw new Error('Receipt missing');
+      if (receipt?.status !== 'queued' || receipt.action !== request.action ||
+          typeof receipt.requestId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(receipt.requestId)) {
+        throw new Error('Receipt missing');
+      }
+      submittedRequests.set(request.targetId, {
+        requestId: receipt.requestId, action: request.action, status: 'queued',
+        commit: candidateFor(target, request.action).commit, actor: state.operator.name, requestBody,
+      });
       message = `Request ${receipt.requestId} recorded. Check the latest receipt for the outcome.`;
     } else {
       message = 'Cheaply Git did not accept the request. Review the refreshed target before trying again.';
