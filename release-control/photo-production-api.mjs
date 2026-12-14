@@ -14,6 +14,7 @@ const statuses = new Map([
   ['method-not-allowed', 405], ['origin-rejected', 403], ['json-required', 415], ['length-required', 411],
   ['body-too-large', 413], ['sign-in-required', 401], ['csrf-rejected', 403], ['invalid-request', 400],
   ['admin-required', 403], ['candidate-changed', 409], ['review-unavailable', 409], ['approval-rejected', 409],
+  ['execution-rejected', 409],
   ['evidence-unavailable', 503], ['unavailable', 503],
 ]);
 
@@ -72,7 +73,7 @@ function send(response, status, text) {
 // JSON only selects a candidate or a recorded review. The session, current
 // repository administration, host observation, and durable decision come from
 // trusted callbacks, and no route is handled unless all of them are supplied.
-export function createPhotoProductionApi({ readSession, resolveActor, readSnapshot, approvals } = {}) {
+export function createPhotoProductionApi({ readSession, resolveActor, readSnapshot, approvals, executions } = {}) {
   if ([readSession, resolveActor, readSnapshot, approvals?.issue, approvals?.approve]
     .some(dependency => typeof dependency !== 'function')) {
     return async () => false;
@@ -135,17 +136,28 @@ export function createPhotoProductionApi({ readSession, resolveActor, readSnapsh
     return { reviewId: receipt.reviewId, status: 'approved', approvedAt: receipt.approvedAt };
   }
 
+  async function enqueue({ body, actor }) {
+    let receipt;
+    try { receipt = await executions.enqueue({ reviewId: body.reviewId, digest: body.digest, actor }); }
+    catch { refuse('execution-rejected'); }
+    if (receipt?.reviewId !== body.reviewId || receipt.status !== 'queued') refuse('unavailable');
+    return { reviewId: receipt.reviewId, status: 'queued' };
+  }
+
   const routes = new Map([
-    ['/release-control/api/production/review', [reviewRequest, review]],
-    ['/release-control/api/production/approvals', [approvalRequest, approve]],
+    ['/release-control/api/production/review', [reviewRequest, review, 200]],
+    ['/release-control/api/production/approvals', [approvalRequest, approve, 200]],
   ]);
+  if (typeof executions?.enqueue === 'function') {
+    routes.set('/release-control/api/production/executions', [approvalRequest, enqueue, 202]);
+  }
 
   // Resolves false for any other route so the controller can continue routing.
   return async function handlePhotoProductionRequest(request, response) {
     const route = routes.get(request.url);
     if (!route) return false;
-    const [fields, act] = route;
-    let status = 200;
+    const [fields, act, successStatus] = route;
+    let status = successStatus;
     let text;
     try {
       text = JSON.stringify(await act(await admit(request, fields)));

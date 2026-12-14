@@ -23,6 +23,11 @@ const review = {
 };
 const reviewRequest = { targetId, runId: candidate.runId, artifactId: candidate.artifactId, sha256: candidate.sha256 };
 const approvalRequest = { targetId, reviewId: review.id, digest: review.digest };
+const execution = { ...candidate, reviewId: review.id, digest: review.digest };
+const verified = {
+  reviewId: review.id, status: 'verified', commit: candidate.commit, version: candidate.version,
+  live: { name: 'sites/photoeditor-cheaply/channels/live/releases/124', version: `sites/photoeditor-cheaply/versions/${'2'.repeat(16)}` },
+};
 
 const publicAssets = new URL('../branding/public/', import.meta.url);
 const assetRoutes = new Map([
@@ -33,7 +38,9 @@ const assetRoutes = new Map([
   ['/assets/img/cheaply-git-mark.svg', ['assets/img/cheaply-git-mark.svg', 'image/svg+xml']],
 ]);
 
-async function openFixture(t, browser, { productionReview = review, firstApprovalUnknown = false } = {}) {
+async function openFixture(t, browser, {
+  productionReview = review, firstApprovalUnknown = false, productionExecution, executionResponseLost = false,
+} = {}) {
   const context = await browser.newContext({ serviceWorkers: 'block' });
   t.after(() => context.close());
   const page = await context.newPage();
@@ -42,6 +49,7 @@ async function openFixture(t, browser, { productionReview = review, firstApprova
   const unexpected = [];
   let approvedAt;
   let approvalAttempts = 0;
+  let productionReceipt;
   await context.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -61,6 +69,8 @@ async function openFixture(t, browser, { productionReview = review, firstApprova
             previewChannel: 'r730-photo-rehearsal', credentialStatus: 'fixture', previewStatus: 'restored',
             productionStatus: 'fixture', candidate,
             allowedActions: approvedAt ? ['promote-production'] : ['approve-production', 'promote-production'],
+            productionExecution: approvedAt ? productionExecution : undefined,
+            productionReceipt,
           }],
         } });
       }
@@ -76,15 +86,33 @@ async function openFixture(t, browser, { productionReview = review, firstApprova
         if (firstApprovalUnknown && approvalAttempts === 1) return route.fulfill({ status: 502 });
         return route.fulfill({ json: { reviewId: review.id, status: 'approved', approvedAt } });
       }
+      if (pathname === `${api}/production/executions` && productionExecution) {
+        if (executionResponseLost) return route.fulfill({ status: 502 });
+        productionReceipt = { reviewId: review.id, status: 'queued' };
+        return route.fulfill({ status: 202, json: productionReceipt });
+      }
     }
     unexpected.push(`${request.method()} ${request.url()}`);
     return route.abort();
   });
   await page.goto(origin + pagePath);
-  return { page, posts, unexpected };
+  return { page, posts, unexpected, report: receipt => { productionReceipt = receipt; } };
 }
 
-test('Photo production approval uses the reviewed artifact and never queues a deployment', {
+async function recordApproval(page) {
+  await page.getByRole('button', { name: 'Approve production', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirm approval', exact: true }).click();
+  await page.locator('#notice').getByText('Production approval recorded.', { exact: true }).waitFor();
+}
+
+async function pollState(page) {
+  const updated = page.waitForResponse(response => response.url() === `${origin}${api}/state`);
+  await page.clock.runFor(5001);
+  await updated;
+  await page.locator('#targets[aria-busy="false"]').waitFor();
+}
+
+test('Photo production approval and publishing have separate confirmations', {
   skip: !playwrightEntry, timeout: 35_000,
 }, async t => {
   const { chromium } = await import(pathToFileURL(playwrightEntry).href);
@@ -146,6 +174,75 @@ test('Photo production approval uses the reviewed artifact and never queues a de
     assert.deepEqual(posts, [
       { path: `${api}/production/review`, csrf: csrfToken, body: reviewRequest }, approvalPost, approvalPost,
     ]);
+    assert.deepEqual(unexpected, []);
+  });
+
+  await t.test('publishing sends the exact approval and waits for verified Hosting readback', async t => {
+    const { page, posts, unexpected, report } = await openFixture(t, browser, { productionExecution: execution });
+    await page.clock.install();
+    const promote = page.getByRole('button', { name: 'Promote to production', exact: true });
+    const dialog = page.getByRole('dialog');
+    assert.equal(await promote.count(), 0);
+    await recordApproval(page);
+    await promote.click();
+    await dialog.getByText(candidate.commit, { exact: true }).waitFor();
+    await dialog.getByText(candidate.sha256, { exact: true }).waitFor();
+    await dialog.getByText(review.id, { exact: true }).waitFor();
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    assert.equal(posts.length, 2);
+
+    await promote.click();
+    await dialog.getByRole('button', { name: 'Confirm publish', exact: true }).click();
+    const notice = page.locator('#notice');
+    await notice.getByText(/Production publish request queued/).waitFor();
+    await page.getByText('Queued', { exact: true }).waitFor();
+    assert.equal(await page.getByText('Verified on Hosting', { exact: true }).count(), 0);
+    assert.equal(await promote.count(), 0);
+    assert.deepEqual(posts, [
+      { path: `${api}/production/review`, csrf: csrfToken, body: reviewRequest },
+      { path: `${api}/production/approvals`, csrf: csrfToken, body: approvalRequest },
+      { path: `${api}/production/executions`, csrf: csrfToken, body: approvalRequest },
+    ]);
+
+    report(verified);
+    await pollState(page);
+    await notice.getByText('Production release verified on Hosting.', { exact: true }).waitFor();
+    await page.getByText(verified.live.name, { exact: true }).waitFor();
+    assert.equal(posts.length, 3);
+    assert.equal(await promote.count(), 0);
+    assert.deepEqual(unexpected, []);
+  });
+
+  await t.test('an unknown publish response waits for the exact review receipt without submitting again', async t => {
+    const { page, posts, unexpected, report } = await openFixture(t, browser, {
+      productionExecution: execution, executionResponseLost: true,
+    });
+    await page.clock.install();
+    await recordApproval(page);
+    const promote = page.getByRole('button', { name: 'Promote to production', exact: true });
+    await promote.click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Confirm publish', exact: true }).click();
+    await page.locator('#notice').getByText(/The publish request outcome is unknown/).waitFor();
+    assert.equal(await promote.count(), 0);
+    assert.equal(posts.length, 3);
+
+    report({ ...verified, reviewId: '51c7a972-f2c8-4c80-a5ba-1a52838d9bc9' });
+    await pollState(page);
+    await page.getByText('Checking Hosting outcome', { exact: true }).waitFor();
+    assert.equal(await promote.count(), 0);
+    assert.equal(await page.getByText('Verified on Hosting', { exact: true }).count(), 0);
+    assert.equal(posts.length, 3);
+
+    report({ ...verified, commit: 'e'.repeat(40) });
+    await pollState(page);
+    await page.getByText('Checking Hosting outcome', { exact: true }).waitFor();
+    assert.equal(await page.getByText('Verified on Hosting', { exact: true }).count(), 0);
+
+    report({ reviewId: review.id, status: 'closed-before-publish' });
+    await pollState(page);
+    await page.locator('#notice').getByText('The production request closed before publishing.', { exact: true }).waitFor();
+    assert.equal(posts.length, 3);
+    assert.equal(await promote.count(), 0);
     assert.deepEqual(unexpected, []);
   });
 });

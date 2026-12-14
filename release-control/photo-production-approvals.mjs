@@ -40,6 +40,10 @@ export function openPhotoProductionApprovals({ databasePath, now = Date.now }) {
       CREATE UNIQUE INDEX IF NOT EXISTS one_pending_photo_production_approval
         ON photo_production_reviews((1))
         WHERE approved_at IS NOT NULL AND resolution_json IS NULL;
+      CREATE TABLE IF NOT EXISTS photo_production_execution_requests (
+        review_id TEXT PRIMARY KEY NOT NULL REFERENCES photo_production_reviews(id),
+        queued_at INTEGER NOT NULL
+      ) STRICT;
     `);
   } catch (error) {
     db.close();
@@ -52,8 +56,14 @@ export function openPhotoProductionApprovals({ databasePath, now = Date.now }) {
     VALUES (?, ?, ?, ?, ?)`);
   const accept = db.prepare(`UPDATE photo_production_reviews SET approved_at = ?, authorization_json = ?
     WHERE id = ? AND approved_at IS NULL`);
+  const requested = db.prepare('SELECT queued_at FROM photo_production_execution_requests WHERE review_id = ?');
+  const enqueue = db.prepare('INSERT INTO photo_production_execution_requests (review_id, queued_at) VALUES (?, ?)');
+  const latestForActor = db.prepare(`SELECT reviews.* FROM photo_production_reviews AS reviews
+    JOIN photo_production_execution_requests AS requests ON reviews.id = requests.review_id
+    WHERE reviews.actor_id = ? AND reviews.actor_name = ? ORDER BY requests.queued_at DESC, requests.rowid DESC LIMIT 1`);
   const claim = db.prepare(`UPDATE photo_production_reviews SET claimed_at = ?
-    WHERE id = ? AND approved_at IS NOT NULL AND claimed_at IS NULL AND resolution_json IS NULL`);
+    WHERE id = ? AND approved_at IS NOT NULL AND claimed_at IS NULL AND resolution_json IS NULL
+      AND EXISTS (SELECT 1 FROM photo_production_execution_requests WHERE review_id = photo_production_reviews.id)`);
   const resolve = db.prepare(`UPDATE photo_production_reviews SET resolution_json = ?
     WHERE id = ? AND resolution_json IS NULL`);
 
@@ -103,6 +113,47 @@ export function openPhotoProductionApprovals({ databasePath, now = Date.now }) {
         if (result.changes !== 1) throw new Error('Photo production review was already decided');
         return { reviewId, status: 'approved', approvedAt: accepted.approvedAt };
       });
+    },
+
+    readExecutionCandidate({ actor }) {
+      const approver = photoProductionReviewer(actor);
+      const row = active.get();
+      if (!row || row.actor_id !== approver.id || row.actor_name !== approver.name ||
+          row.claimed_at !== null || requested.get(row.id)) return null;
+      const { version, commit, runId, artifactId, zipSha256 } = JSON.parse(row.authorization_json);
+      return { reviewId: row.id, digest: row.digest, version, commit, runId, artifactId, sha256: zipSha256 };
+    },
+
+    enqueueExecution({ reviewId, digest, actor }) {
+      const approver = photoProductionReviewer(actor);
+      return transaction(() => {
+        const row = find.get(reviewId);
+        if (!row || row.actor_id !== approver.id || row.actor_name !== approver.name ||
+            row.digest !== digest || row.approved_at === null) {
+          throw new Error('Production execution requires the exact approval and approver');
+        }
+        if (!requested.get(reviewId)) {
+          if (row.claimed_at !== null || row.resolution_json !== null) {
+            throw new Error('The production approval has already been processed');
+          }
+          enqueue.run(reviewId, now());
+        }
+        return { reviewId, status: 'queued' };
+      });
+    },
+
+    readQueuedExecution() {
+      const row = active.get();
+      if (!row || !requested.get(row.id)) return null;
+      return { reviewId: row.id, digest: row.digest, claimed: row.claimed_at !== null };
+    },
+
+    readLatestExecution({ actor }) {
+      const approver = photoProductionReviewer(actor);
+      const row = latestForActor.get(approver.id, approver.name);
+      if (!row) return null;
+      return row.resolution_json ? JSON.parse(row.resolution_json) :
+        { reviewId: row.id, status: row.claimed_at === null ? 'queued' : 'uncertain' };
     },
 
     // The host rechecks the complete bound observation under the production

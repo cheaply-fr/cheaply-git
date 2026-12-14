@@ -8,9 +8,11 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { createPhotoProductionApi } from './photo-production-api.mjs';
 import { openPhotoProductionApprovals } from './photo-production-approvals.mjs';
+import { createPhotoProductionExecutor } from './photo-production-executor.mjs';
 
 const reviewPath = '/release-control/api/production/review';
 const approvalPath = '/release-control/api/production/approvals';
+const executionPath = '/release-control/api/production/executions';
 const scope = { repositoryId: 3, targetId: 'photo-preview' };
 const start = Date.parse('2026-12-14T01:00:00.000Z');
 const csrfToken = 'fixture-csrf-token-0123456789abcdef';
@@ -102,7 +104,7 @@ async function apiFixture(t) {
     await rmdir(directory);
   });
   return {
-    calls, world, dependencies,
+    calls, world, dependencies, directory,
     get storage() { return storage; },
     use(handler) { handle = handler; },
     // A restarted controller reopens durable storage and builds a new handler.
@@ -257,6 +259,74 @@ test('returns only the review projection and approval receipt for simulated auth
     'session', ['actor', 'admin', 3], ['snapshot', scope], 'issue',
     'session', ['actor', 'admin', 3], ['snapshot', scope], 'approve',
   ]);
+});
+
+test('explicit publish queues the exact approval and survives a lost provider response without replay', async t => {
+  const fixture = await apiFixture(t);
+  const setExecutionRoute = () => fixture.use(createPhotoProductionApi({
+    ...fixture.dependencies,
+    executions: { enqueue: intent => fixture.storage.enqueueExecution(intent) },
+  }));
+  const review = (await fixture.send(reviewPath)).json;
+  const body = approvalOf(review);
+  assert.equal((await fixture.send(executionPath, { body })).status, 404);
+  setExecutionRoute();
+  assert.equal((await fixture.send(executionPath, { body })).status, 409);
+  assert.equal((await fixture.send(approvalPath, { body })).status, 200);
+  assert.equal(fixture.storage.readQueuedExecution(), null);
+  assert.deepEqual(fixture.storage.readExecutionCandidate({ actor: admin }), {
+    reviewId: review.id, digest: review.digest, version: source.version, commit: source.commit,
+    runId: source.runId, artifactId: source.artifactId, sha256: source.zipSha256,
+  });
+  assert.equal(fixture.storage.readExecutionCandidate({ actor: fixture.world.actors.other }), null);
+  assert.equal((await fixture.send(executionPath, { body, headers: { cookie: 'session=other' } })).status, 409);
+  assert.equal((await fixture.send(executionPath, { body, headers: { 'x-csrf-token': 'wrong' } })).status, 403);
+  assert.equal((await fixture.send(executionPath, { body: { ...body, runId: source.runId } })).status, 400);
+  assert.equal((await fixture.send(executionPath, { body: { ...body, digest: 'f'.repeat(64) } })).status, 409);
+  assert.equal(fixture.storage.readQueuedExecution(), null);
+
+  const queued = { reviewId: review.id, status: 'queued' };
+  const admitted = await fixture.send(executionPath, { body });
+  assert.deepEqual([admitted.status, admitted.json], [202, queued]);
+  fixture.restart();
+  setExecutionRoute();
+  assert.deepEqual((await fixture.send(executionPath, { body })).json, queued);
+  assert.equal(fixture.storage.readExecutionCandidate({ actor: admin }), null);
+  assert.deepEqual(fixture.storage.readLatestExecution({ actor: admin }), queued);
+  assert.equal(fixture.storage.readLatestExecution({ actor: fixture.world.actors.other }), null);
+
+  let published = null;
+  let writes = 0;
+  const executor = () => createPhotoProductionExecutor({
+    approvals: fixture.storage, lockDirectory: fixture.directory, now: () => fixture.world.time,
+    readSnapshot: fixture.dependencies.readSnapshot,
+    verifyOperator: () => fixture.world.actors.admin,
+    applyPromotion({ reviewId, stageRequestId: stageId, rollbackRequestId, authorization }) {
+      assert.deepEqual([reviewId, stageId, rollbackRequestId, authorization.commit],
+        [review.id, stageRequestId, evidence.rehearsal.rollbackRequestId, source.commit]);
+      writes += 1;
+      published = {
+        commit: source.commit, version: source.version,
+        origins: ['https://photoeditor-cheaply.web.app', 'https://photoeditor.cheaply.fr'],
+        live: { name: 'sites/photoeditor-cheaply/channels/live/releases/91', version: version('4') },
+      };
+      throw new Error('simulated lost provider response');
+    },
+    verifyPromotion: () => published,
+  });
+  const uncertain = { reviewId: review.id, status: 'uncertain' };
+  assert.deepEqual(await executor().tick(), uncertain);
+  assert.deepEqual(fixture.storage.readLatestExecution({ actor: admin }), uncertain);
+  fixture.restart();
+  setExecutionRoute();
+  const verified = await executor().tick();
+  assert.deepEqual(verified, {
+    reviewId: review.id, status: 'verified', commit: source.commit, version: source.version, live: published.live,
+  });
+  assert.deepEqual(fixture.storage.readLatestExecution({ actor: admin }), verified);
+  assert.deepEqual((await fixture.send(executionPath, { body })).json, queued);
+  assert.equal(await executor().tick(), null);
+  assert.equal(writes, 1);
 });
 
 const playwrightEntry = process.env.RELEASE_CONTROL_PLAYWRIGHT;

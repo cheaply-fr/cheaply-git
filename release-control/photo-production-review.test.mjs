@@ -161,6 +161,8 @@ test('separate connections cannot approve two reviews concurrently and only exac
   first.approve(authorize(a));
   assert.throws(() => second.approve(authorize(b)), /already open/);
   assert.throws(() => second.issue({ snapshot, actor }), /already open/);
+  assert.equal(first.claimOpen(a.id), false);
+  first.enqueueExecution({ reviewId: a.id, digest: a.digest, actor });
   assert.equal(first.claimOpen(a.id), true);
   assert.equal(second.claimOpen(a.id), false);
   assert.equal(second.readOpen().claimedAt, now());

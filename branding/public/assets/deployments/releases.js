@@ -15,9 +15,13 @@ const actions = new Map([
   ['promote-production', 'Promote to production'],
   ['rollback-production', 'Roll back production'],
 ]);
-const reviewableActions = new Set(['stage-preview', 'restore-baseline', 'approve-production']);
+const reviewableActions = new Set(['stage-preview', 'restore-baseline', 'approve-production', 'promote-production']);
 const reviewIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const commitPattern = /^[a-f0-9]{40}$/;
+const digestPattern = /^[a-f0-9]{64}$/;
 const restoredPreviewPattern = /^sites\/photoeditor-cheaply\/channels\/r730-photo-rehearsal\/releases\/[1-9][0-9]{0,20}$/;
+const liveReleasePattern = /^sites\/photoeditor-cheaply\/channels\/live\/releases\/[1-9][0-9]{0,20}$/;
+const liveVersionPattern = /^sites\/photoeditor-cheaply\/versions\/[a-f0-9]{16}$/;
 const receiptStatuses = new Map([
   ['queued', 'Queued'],
   ['claimed', 'Publisher running'],
@@ -26,6 +30,13 @@ const receiptStatuses = new Map([
   ['failed-before-write', 'Failed before publishing'],
 ]);
 const terminalStatuses = new Set(['verified', 'failed-before-write']);
+const productionStatuses = new Map([
+  ['queued', 'Queued'],
+  ['uncertain', 'Checking Hosting outcome'],
+  ['verified', 'Verified on Hosting'],
+  ['closed-before-publish', 'Closed before publishing'],
+]);
+const pendingProductionStatuses = new Set(['queued', 'uncertain']);
 const pollInterval = 5000;
 
 let state;
@@ -34,6 +45,7 @@ let busy = false;
 let pollTimer;
 const requestKeys = new Map();
 const submittedRequests = new Map();
+const submittedExecutions = new Map();
 
 function node(tag, value = '', className = '') {
   const element = document.createElement(tag);
@@ -56,17 +68,25 @@ function fact(list, label, value, code = false) {
   list.append(detail);
 }
 
+const matches = (pattern, value) => typeof value === 'string' && pattern.test(value);
+
 function validCandidate(candidate) {
   return candidate &&
     typeof candidate.version === 'string' && candidate.version.length > 0 &&
-    /^[a-f0-9]{40}$/.test(candidate.commit) &&
+    matches(commitPattern, candidate.commit) &&
     Number.isSafeInteger(candidate.runId) && candidate.runId > 0 &&
     Number.isSafeInteger(candidate.artifactId) && candidate.artifactId > 0 &&
-    /^[a-f0-9]{64}$/.test(candidate.sha256);
+    matches(digestPattern, candidate.sha256);
 }
 
 function candidateFor(target, action) {
   if (action === 'restore-baseline') return target.rollbackCandidate;
+  if (action === 'promote-production') {
+    const execution = target.productionExecution;
+    return matches(reviewIdPattern, execution?.reviewId) && matches(digestPattern, execution?.digest) &&
+      target.productionReceipt?.reviewId !== execution.reviewId
+      ? execution : null;
+  }
   return target.candidate;
 }
 
@@ -93,9 +113,27 @@ function reportReceipt(target) {
   return submitted;
 }
 
+function currentProductionReceipt(target) {
+  const receipt = target.productionReceipt;
+  if (!matches(reviewIdPattern, receipt?.reviewId) || !productionStatuses.has(receipt.status)) return null;
+  const submitted = submittedExecutions.get(target.id);
+  if (submitted && submitted.reviewId !== receipt.reviewId) return null;
+  if (receipt.status === 'verified' && (
+    !matches(commitPattern, receipt.commit) || typeof receipt.version !== 'string' || !receipt.version ||
+    !matches(liveReleasePattern, receipt.live?.name) || !matches(liveVersionPattern, receipt.live?.version) ||
+    (submitted && (receipt.commit !== submitted.commit || receipt.version !== submitted.version))
+  )) return null;
+  return receipt;
+}
+
+function reportProductionReceipt(target) {
+  return currentProductionReceipt(target) ?? submittedExecutions.get(target.id);
+}
+
 function awaitingPublisher(target) {
   const receipt = reportReceipt(target);
-  return receiptStatuses.has(receipt?.status) && !terminalStatuses.has(receipt.status);
+  return (receiptStatuses.has(receipt?.status) && !terminalStatuses.has(receipt.status)) ||
+    pendingProductionStatuses.has(reportProductionReceipt(target)?.status);
 }
 
 function targetPanel(target) {
@@ -146,6 +184,19 @@ function targetPanel(target) {
     article.append(receipt);
   }
 
+  const productionReceipt = reportProductionReceipt(target);
+  if (productionReceipt) {
+    const receipt = node('section', '', 'receipt');
+    const facts = node('dl', '', 'facts');
+    receipt.append(node('h3', 'Production receipt'), facts);
+    fact(facts, 'Review', productionReceipt.reviewId, true);
+    fact(facts, 'Status', productionStatuses.get(productionReceipt.status));
+    if (productionReceipt.commit) fact(facts, 'Revision', productionReceipt.commit, true);
+    if (productionReceipt.version) fact(facts, 'Version', productionReceipt.version, true);
+    if (productionReceipt.status === 'verified') fact(facts, 'Live release', productionReceipt.live.name, true);
+    article.append(receipt);
+  }
+
   const footer = node('div', '', 'panel-footer');
   const available = state.csrfToken && typeof target.id === 'string' && Array.isArray(target.allowedActions) && !awaitingPublisher(target)
     ? [...new Set(target.allowedActions)].filter(action => reviewableActions.has(action) && validCandidate(candidateFor(target, action)))
@@ -182,16 +233,23 @@ async function openReview(target, action) {
     : undefined;
   if (action === 'approve-production' && !production) return;
 
-  reviewedRequest = production
-    ? { action, targetId: target.id, reviewId: production.id, digest: production.digest, expiresAt: production.expiresAt }
-    : { ...selection, action };
+  reviewedRequest = { ...selection, action };
   reviewTitle.textContent = actions.get(action);
-  confirm.textContent = production ? 'Confirm approval' : 'Submit request';
+  confirm.textContent = 'Submit request';
   reviewNotice.hidden = true;
   reviewFacts.replaceChildren();
   fact(reviewFacts, 'Repository', target.repository);
   reviewFacts.append(...evidenceFacts(candidate).children);
+  if (action === 'promote-production') {
+    reviewedRequest = { action, targetId: target.id, execution: candidate };
+    confirm.textContent = 'Confirm publish';
+    fact(reviewFacts, 'Approval review', candidate.reviewId, true);
+  }
   if (production) {
+    reviewedRequest = {
+      action, targetId: target.id, reviewId: production.id, digest: production.digest, expiresAt: production.expiresAt,
+    };
+    confirm.textContent = 'Confirm approval';
     fact(reviewFacts, 'Live version', production.liveVersion, true);
     fact(reviewFacts, 'Live commit', production.liveCommit, true);
     fact(reviewFacts, 'Restored preview release', production.previewRestoredRelease, true);
@@ -277,13 +335,57 @@ async function submitProductionApproval({ targetId, reviewId, digest, expiresAt,
   }
 }
 
+async function submitProductionExecution({ targetId, execution }) {
+  const { reviewId, digest, commit, version } = execution;
+  setActionBusy(true);
+  let message;
+  let status;
+  try {
+    const response = await post('/production/executions', JSON.stringify({ targetId, reviewId, digest }));
+    if (response.status >= 500) throw new Error('Publish request outcome unavailable');
+    if (response.ok) {
+      const receipt = await response.json();
+      if (receipt?.reviewId !== reviewId || receipt.status !== 'queued') throw new Error('Publish receipt did not match');
+      status = 'queued';
+      message = 'Production publish request queued. Waiting for the Hosting receipt.';
+    } else {
+      message = 'Cheaply Git did not accept the publish request. Review the refreshed release evidence.';
+    }
+  } catch {
+    status = 'uncertain';
+    message = 'The publish request outcome is unknown. Checking the host receipt.';
+  }
+  if (status) submittedExecutions.set(targetId, { reviewId, status, commit, version });
+  setActionBusy(false);
+  await loadState(message);
+}
+
 function schedulePoll() {
   clearTimeout(pollTimer);
-  if (!submittedRequests.size && !state?.targets.some(awaitingPublisher)) return;
+  if (!submittedRequests.size && !submittedExecutions.size && !state?.targets.some(awaitingPublisher)) return;
   pollTimer = setTimeout(() => {
     if (busy || document.hidden || review.open) schedulePoll();
     else void loadState('', true);
   }, pollInterval);
+}
+
+function settleExecutions(targets) {
+  let outcome;
+  for (const target of targets) {
+    const submitted = submittedExecutions.get(target.id);
+    if (!submitted) continue;
+    const receipt = currentProductionReceipt(target);
+    if (!receipt) continue;
+    if (pendingProductionStatuses.has(receipt.status)) {
+      submittedExecutions.set(target.id, { ...submitted, status: receipt.status });
+      continue;
+    }
+    submittedExecutions.delete(target.id);
+    outcome = receipt.status === 'verified'
+      ? { message: 'Production release verified on Hosting.', failed: false }
+      : { message: 'The production request closed before publishing.', failed: true };
+  }
+  return outcome;
 }
 
 function settleRequests(targets) {
@@ -342,7 +444,8 @@ async function loadState(message = '', background = false) {
     const value = await response.json();
     if (!Array.isArray(value.targets) || !value.operator?.name) throw new Error('Invalid response');
     state = value;
-    const settled = settleRequests(value.targets);
+    const previewOutcome = settleRequests(value.targets);
+    const settled = settleExecutions(value.targets) ?? previewOutcome;
     operator.textContent = value.operator.name;
     operator.hidden = false;
     busy = false;
@@ -371,6 +474,15 @@ async function submitRequest(request) {
   const target = state.targets.find(value => value.id === request.targetId);
   if (!target || awaitingPublisher(target) || !target.allowedActions?.includes(request.action)) return;
   if (request.action === 'approve-production') return submitProductionApproval(request);
+  if (request.action === 'promote-production') {
+    const execution = candidateFor(target, request.action);
+    if (!execution || !['reviewId', 'digest', 'version', 'commit', 'runId', 'artifactId', 'sha256']
+      .every(key => execution[key] === request.execution[key])) {
+      setNotice('The production approval changed. Review the refreshed release evidence.', true);
+      return;
+    }
+    return submitProductionExecution(request);
+  }
   if (!reviewableActions.has(request.action)) return;
   setActionBusy(true);
   const requestBody = JSON.stringify(request);

@@ -82,11 +82,13 @@ async function fixture(t) {
       return client;
     },
     close(client) { client.close(); clients.delete(client); },
-    approve(approvals) {
+    approve(approvals, { queue = true } = {}) {
       const snapshot = { ...evidence, observedAt: time };
       const review = approvals.issue({ snapshot, actor });
       approvals.approve({ reviewId: review.id, digest: review.digest, actor, snapshot });
-      return { reviewId: review.id, digest: review.digest };
+      const intent = { reviewId: review.id, digest: review.digest };
+      if (queue) approvals.enqueueExecution({ ...intent, actor });
+      return intent;
     },
     executor(approvals) {
       return createPhotoProductionExecutor({
@@ -108,7 +110,7 @@ test('the adapter requires the durable store, an absolute lock directory and eve
     approvals, lockDirectory: f.lockDirectory, readSnapshot: callback, verifyOperator: callback,
     applyPromotion: callback, verifyPromotion: callback,
   };
-  assert.deepEqual(Object.keys(createPhotoProductionExecutor(valid)), ['promote', 'reconcile']);
+  assert.deepEqual(Object.keys(createPhotoProductionExecutor(valid)), ['promote', 'reconcile', 'tick']);
   for (const invalid of [
     { approvals: undefined }, { approvals: { ...approvals, claimOpen: undefined } },
     { approvals: { ...approvals, recordVerified: 'fixture' } }, { lockDirectory: 'publisher-lock' },
@@ -127,12 +129,15 @@ test('recording an approval publishes nothing and an exact intent applies its du
   const f = await fixture(t);
   const approvals = f.open();
   const executor = f.executor(approvals);
-  const intent = f.approve(approvals);
+  const intent = f.approve(approvals, { queue: false });
   const { authorization } = approvals.readOpen();
+  assert.equal(await executor.tick(), null);
+  await assert.rejects(executor.promote(intent), /explicit publish request/);
   assert.deepEqual(f.calls, []);
   assert.equal(f.host.hosting, baselineHosting);
 
-  assert.deepEqual(await executor.promote(intent), {
+  approvals.enqueueExecution({ ...intent, actor });
+  assert.deepEqual(await executor.tick(), {
     reviewId: intent.reviewId, status: 'verified', commit: source.commit, version: source.version,
     live: promotedHosting.live,
   });
@@ -142,7 +147,9 @@ test('recording an approval publishes nothing and an exact intent applies its du
   assert.deepEqual(operatorRequest, { ...intent, approvedBy: { id: actor.id, name: actor.name } });
   assert.deepEqual(scope, { repositoryId: 3, targetId: 'photo-preview' });
   assert.equal(operatorBeforeClaim, operatorRequest);
-  assert.deepEqual(applied, { reviewId: intent.reviewId, authorization });
+  assert.deepEqual(applied, {
+    reviewId: intent.reviewId, stageRequestId, rollbackRequestId: evidence.rehearsal.rollbackRequestId, authorization,
+  });
   assert.equal(verifying, applied);
   assert.ok(Object.isFrozen(applied) && Object.isFrozen(applied.authorization.liveBaseline));
   assert.equal(approvals.readOpen(), null);

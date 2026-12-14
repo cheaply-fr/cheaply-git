@@ -6,7 +6,7 @@ import { withPublisherHostLock } from './publisher-host-lock.mjs';
 const scope = Object.freeze({ repositoryId: 3, targetId: 'photo-preview' });
 const reviewIdPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const digestPattern = /^[a-f0-9]{64}$/;
-const storeMethods = ['readOpen', 'claimOpen', 'closeUnclaimed', 'recordVerified'];
+const storeMethods = ['readOpen', 'readQueuedExecution', 'claimOpen', 'closeUnclaimed', 'recordVerified'];
 const busy = Object.freeze({ status: 'busy' });
 
 const matches = (pattern, value) => typeof value === 'string' && pattern.test(value);
@@ -37,7 +37,8 @@ function exactIntent(intent) {
 // Provider callbacks receive the durable review ID and authorization only, as
 // a frozen copy that cannot change between the apply and readback calls.
 const protectedRequest = open => deepFreeze({
-  reviewId: open.record.id, authorization: structuredClone(open.authorization),
+  reviewId: open.record.id, stageRequestId: open.record.bound.stageRequestId,
+  rollbackRequestId: open.record.bound.rollbackRequestId, authorization: structuredClone(open.authorization),
 });
 
 // Trusted host adapter for one approved production promotion. Recording an
@@ -147,7 +148,7 @@ export function createPhotoProductionExecutor({
     }
   }
 
-  return Object.freeze({
+  const executor = {
     async promote(intent) {
       const request = exactIntent(intent);
       return underLock(request.reviewId, async claim => {
@@ -156,6 +157,10 @@ export function createPhotoProductionExecutor({
         if (open.claimedAt !== null) {
           claim.held = true;
           return uncertain(request.reviewId);
+        }
+        const queued = stored(() => approvals.readQueuedExecution());
+        if (queued?.reviewId !== request.reviewId || queued.digest !== request.digest || queued.claimed !== false) {
+          refuse('Photo production requires an explicit publish request');
         }
         const operatorRequest = deepFreeze({
           ...request, approvedBy: { id: open.record.actor.id, name: open.record.actor.name },
@@ -191,5 +196,15 @@ export function createPhotoProductionExecutor({
         return readback(protectedRequest(open));
       });
     },
-  });
+
+    // Called by the protected host scheduler. Once a request may have been
+    // applied, the worker can only verify that same operation.
+    async tick() {
+      const queued = stored(() => approvals.readQueuedExecution());
+      if (!queued) return null;
+      const { reviewId, digest, claimed } = queued;
+      return claimed ? executor.reconcile({ reviewId, digest }) : executor.promote({ reviewId, digest });
+    },
+  };
+  return Object.freeze(executor);
 }
