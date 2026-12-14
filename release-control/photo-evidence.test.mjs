@@ -16,8 +16,8 @@ const request = {
   runId: 17,
   artifactId: 9,
   archiveSha256: 'b'.repeat(64),
-  accessToken: 'fixture-only-read-token',
 };
+const evidenceToken = 'fixture-only-evidence-token';
 const receipt = {
   repositoryId: 3,
   commit: request.commit,
@@ -39,12 +39,18 @@ const evidence = {
 };
 const scratch = join(tmpdir(), 'photo-read-only-fixture');
 
-function fixture({ approval = receipt, result = evidence, verificationError, cleanupError } = {}) {
+function fixture({ approval = receipt, result = evidence, token = evidenceToken, credentialError,
+  verificationError, cleanupError } = {}) {
   const calls = [];
   const adapter = createPhotoEvidenceAdapter({
     async readApprovedReceipt(key) {
       calls.push(['approval', key]);
       return approval;
+    },
+    async readEvidenceCredential() {
+      calls.push(['credential']);
+      if (credentialError) throw credentialError;
+      return token;
     },
     async createScratchDirectory() {
       calls.push(['allocate']);
@@ -65,7 +71,8 @@ function fixture({ approval = receipt, result = evidence, verificationError, cle
 
 test('maps independently approved, download-verified evidence to preview proof', async () => {
   const { adapter, calls } = fixture();
-  assert.deepEqual(await adapter.verify(request), {
+  const requestWithUnusedOperatorToken = { ...request, accessToken: 'fixture-operator-session-token' };
+  assert.deepEqual(await adapter.verify(requestWithUnusedOperatorToken), {
     repositoryId: 3, commit: request.commit, runId: request.runId, artifactId: request.artifactId,
     archiveSha256: request.archiveSha256, inputsManifestSha256: receipt.inputsManifestSha256,
     branch: 'main', workflowPath: request.target.workflowPath, attempt: 1, allRequiredJobsPassed: true,
@@ -73,10 +80,11 @@ test('maps independently approved, download-verified evidence to preview proof',
   });
   assert.deepEqual(calls, [
     ['approval', { repositoryId: 3, runId: request.runId, artifactId: request.artifactId }],
+    ['credential'],
     ['allocate'],
     ['verify', {
       repositoryId: 3, commit: request.commit, runId: request.runId,
-      token: request.accessToken, outputPath: join(scratch, 'site.zip'),
+      token: evidenceToken, outputPath: join(scratch, 'site.zip'),
       approvedArtifact: { id: request.artifactId, zipSha256: request.archiveSha256 },
     }],
     ['cleanup', scratch],
@@ -119,8 +127,16 @@ test('rejects mismatched verifier evidence and discards scratch', async () => {
   }
 });
 
+test('requires a valid worker credential before allocating scratch', async () => {
+  for (const options of [{ token: null }, { token: 'malformed' }, { credentialError: new Error(evidenceToken) }]) {
+    const { adapter, calls } = fixture(options);
+    await assert.rejects(adapter.verify(request), { message: 'Photo evidence credential is unavailable' });
+    assert.deepEqual(calls.map(([type]) => type), ['approval', 'credential']);
+  }
+});
+
 test('discards scratch after verifier errors and keeps provider details out of the error', async () => {
-  const { adapter, calls } = fixture({ verificationError: new Error(request.accessToken) });
+  const { adapter, calls } = fixture({ verificationError: new Error(evidenceToken) });
   await assert.rejects(adapter.verify(request), { message: 'Photo CI and archive verification failed' });
   assert.deepEqual(calls.at(-1), ['cleanup', scratch]);
 });
