@@ -191,6 +191,12 @@ function targetPanel(target) {
     receipt.append(node('h3', 'Production receipt'), facts);
     fact(facts, 'Review', productionReceipt.reviewId, true);
     fact(facts, 'Status', productionStatuses.get(productionReceipt.status));
+    if (productionReceipt.reason === 'github-failed-before-stage') {
+      fact(facts, 'Result', 'The GitHub workflow stopped before the preview release.');
+      if (Number.isSafeInteger(productionReceipt.githubRunId) && productionReceipt.githubRunId > 0) {
+        fact(facts, 'GitHub run', String(productionReceipt.githubRunId), true);
+      }
+    }
     if (productionReceipt.commit) fact(facts, 'Revision', productionReceipt.commit, true);
     if (productionReceipt.version) fact(facts, 'Version', productionReceipt.version, true);
     if (productionReceipt.status === 'verified') fact(facts, 'Live release', productionReceipt.live.name, true);

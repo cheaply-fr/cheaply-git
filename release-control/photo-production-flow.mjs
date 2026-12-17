@@ -28,6 +28,7 @@ export async function createPhotoProductionFlow({ publisher, databasePath, lockD
     transport = await createPhotoGithubHybridPublisher({
       handoffRoot: github.handoffRoot, readPdfRollbackProof: readPdfRollback, readPublishedHosting: github.readPublishedHosting,
       verifyRecordedPromotion: github.verifyRecordedPromotion,
+      recovery: github.recovery,
       dispatchWorkflow: api.dispatchWorkflow, readGithubRun: api.readGithubRun, now,
     });
   }

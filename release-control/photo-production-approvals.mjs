@@ -186,6 +186,25 @@ export function openPhotoProductionApprovals({ databasePath, now = Date.now }) {
       });
     },
 
+    // Called under the publisher lock after exact terminal run, write fence,
+    // and live/preview baseline verification. Retain the claim and its proof.
+    recordFailedBeforeStage(reviewId, githubRunId) {
+      if (!Number.isSafeInteger(githubRunId) || githubRunId <= 0) {
+        throw new Error('Production recovery requires an exact failed GitHub run');
+      }
+      return transaction(() => {
+        const row = find.get(reviewId);
+        const bound = row && JSON.parse(row.review_json).bound;
+        if (!row || row.claimed_at === null || row.resolution_json !== null ||
+            bound.publisher !== 'github-hybrid' || !bound.rehearsalPlan || !requested.get(reviewId)) {
+          throw new Error('Photo production recovery requires an open claimed hybrid rehearsal');
+        }
+        const result = { reviewId, status: 'closed-before-publish', reason: 'github-failed-before-stage', githubRunId };
+        resolve.run(JSON.stringify(result), reviewId);
+        return result;
+      });
+    },
+
     // Call only with independently verified output from the trusted publisher.
     recordVerified(reviewId, observed) {
       return transaction(() => {

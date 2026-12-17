@@ -53,12 +53,17 @@ async function writePdfReceipt(directory, name, runId, release, revision, archiv
     channel: pdfChannel, origin: pdfOrigin, runId, release, revision, archiveSha256 }));
 }
 
-test('one approved hybrid request recovers from an uncertain dispatch after verified PDF rollback', async t => {
+test('one approved hybrid request recovers from an uncertain dispatch after verified PDF rollback', runHybridFlow);
+test('an exact failed-before-stage proof closes the old claim and isolates a newly approved rehearsal',
+  t => runHybridFlow(t, true));
+
+async function runHybridFlow(t, failedBeforeStage = false) {
   const parent = await realpath(tmpdir());
   const directory = await mkdtemp(join(parent, 'photo-production-flow-'));
   const handoffRoot = join(directory, 'release-handoffs');
   const pdfReceipts = join(directory, 'pdf-receipts');
-  await Promise.all([mkdir(handoffRoot), mkdir(pdfReceipts)]);
+  const storeRoot = join(directory, 'stores');
+  await Promise.all([mkdir(handoffRoot), mkdir(pdfReceipts), mkdir(storeRoot)]);
   await writePdfReceipt(pdfReceipts, 'cheaply-git-30-1', baselineRun, pdfBaseline, '1'.repeat(40), '2'.repeat(64));
   await writePdfReceipt(pdfReceipts, 'cheaply-git-32-1', stageRun, pdfStage, '3'.repeat(40), '4'.repeat(64));
 
@@ -73,6 +78,7 @@ test('one approved hybrid request recovers from an uncertain dispatch after veri
   let handler;
   let dispatches = 0;
   let hostingReadbacks = 0;
+  let authorityVersion = 4;
   const pdfConfirmations = new Map([
     [baselineRun, { runId: baselineRun, confirmedAt: 1797240600, release: pdfBaseline, previous: null,
       revision: '1'.repeat(40), archiveSha256: '2'.repeat(64) }],
@@ -112,7 +118,7 @@ test('one approved hybrid request recovers from an uncertain dispatch after veri
           verifiedLive: { live: liveBaseline, commit: liveCommit, version: liveVersion, origins: liveOrigins },
           authority: { configured: true, fresh: true, active: 'github', phase: null, pending: null,
             githubHostingGrant: true, hostHostingGrant: false, liveRevision: liveCommit, liveRelease: liveBaseline.name,
-            intentVersion: 4, observedAt: new Date(time).toISOString() },
+            intentVersion: authorityVersion, observedAt: new Date(time).toISOString() },
           iam: { project: 'photoeditor-cheaply', permission: 'firebasehosting.sites.update',
             githubHostingUpdateGranted: true, cheaplyGitHostingUpdateGranted: false, exclusiveGithubPublisherGrant: true },
         });
@@ -123,6 +129,8 @@ test('one approved hybrid request recovers from an uncertain dispatch after veri
       },
       github: {
         handoffRoot, pdfReceipts, readToken: () => githubToken,
+        ...(failedBeforeStage ? { recovery: { storeRoot, workflowCommit: githubSha },
+          async verifyRecordedPromotion() { throw new Error('No recorded release'); } } : {}),
         async readPdfHosting(scope) {
           assert.deepEqual(scope, confirmationScope);
           return pdfHosting;
@@ -252,6 +260,46 @@ test('one approved hybrid request recovers from an uncertain dispatch after veri
     html_url: `https://github.com/${githubRepository}/actions/runs/${githubRunId}` };
   githubJob = { id: 601, name: 'Publish Photo from Cheaply Git', status: 'completed', conclusion: 'success',
     run_id: githubRunId, head_sha: githubSha, labels: ['self-hosted', 'Windows', 'photo-github-publish'] };
+  if (failedBeforeStage) {
+    githubRun.conclusion = 'failure';
+    githubJob.conclusion = 'failure';
+    githubJob.steps = ['Validate hybrid dispatch inputs', 'Checkout protected GitHub revision',
+      'Verify the approved Cheaply Git handoff', 'Authenticate to Google Cloud', 'Complete the approved Photo release']
+      .map((name, index) => ({ name, number: index + 1, status: 'completed',
+        conclusion: index === 4 ? 'failure' : 'success', started_at: githubRun.created_at }));
+    const stage = join(storeRoot, handoff.stageRequestId);
+    await mkdir(stage);
+    const claimFile = stage + '.hybrid-claim.json';
+    const claim = { reviewId, handoffSha256: postedInputs.photo_hybrid_sha256, githubRunId,
+      githubRunAttempt: 1, githubCommit: githubSha };
+    await writeFile(claimFile, JSON.stringify({ ...claim, githubRunId: 302 }));
+    assert.deepEqual(await host.tick(), uncertain);
+    await writeFile(claimFile, JSON.stringify(claim));
+    const marker = join(stage, 'stage-intent.json');
+    await writeFile(marker, '{}');
+    assert.deepEqual(await host.tick(), uncertain);
+    await rm(marker);
+    authorityVersion++;
+    assert.deepEqual(await host.tick(), uncertain);
+    authorityVersion--;
+    const closed = { reviewId, status: 'closed-before-publish', reason: 'github-failed-before-stage', githubRunId };
+    assert.deepEqual(await host.tick(), closed);
+    assert.deepEqual((await state()).latestExecution, closed);
+    assert.equal(await host.tick(), null);
+    assert.equal(dispatches, 1);
+    const next = await post('review', candidate);
+    assert.equal(next.status, 200);
+    const second = { targetId: 'photo-preview', reviewId: next.payload.id, digest: next.payload.digest };
+    assert.notEqual(second.reviewId, reviewId);
+    assert.equal((await post('approvals', second)).status, 200);
+    assert.equal((await post('executions', second)).status, 202);
+    await host.tick();
+    const nextHandoff = JSON.parse(await readFile(join(handoffRoot, second.reviewId + '.json')));
+    assert.notEqual(nextHandoff.stageRequestId, handoff.stageRequestId);
+    assert.notEqual(nextHandoff.rollbackRequestId, handoff.rollbackRequestId);
+    assert.equal(dispatches, 2);
+    return;
+  }
   assert.deepEqual(await host.tick(), uncertain);
   assert.equal(hostingReadbacks, 1);
   observedHosting = { commit: source.commit, version: source.version, origins: liveOrigins, live: published };
@@ -260,7 +308,7 @@ test('one approved hybrid request recovers from an uncertain dispatch after veri
   assert.deepEqual((await state()).latestExecution, verified);
   assert.equal(await host.tick(), null);
   assert.equal(dispatches, 1);
-});
+}
 
 const candidateInput = { targetId: 'photo-preview', runId: source.runId, artifactId: source.artifactId, sha256: source.zipSha256 };
 

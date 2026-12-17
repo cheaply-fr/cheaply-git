@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { photoProductionPublisher, photoProductionReviewer, preparePhotoProductionReview } from './photo-production-review.mjs';
@@ -36,11 +37,17 @@ function exactIntent(intent) {
 
 // Provider callbacks receive the durable review ID and authorization only, as
 // a frozen copy that cannot change between the apply and readback calls.
-const protectedRequest = open => deepFreeze({
-  reviewId: open.record.id, stageRequestId: open.record.bound.stageRequestId,
-  rollbackRequestId: open.record.bound.rollbackRequestId, authorization: structuredClone(open.authorization),
-  ...(open.record.bound.rehearsalPlan ? { rehearsalPlan: structuredClone(open.record.bound.rehearsalPlan) } : {}),
-});
+function protectedRequest(open) {
+  const { id, bound, isolatedRehearsal } = open.record;
+  // Keep the original paths for durable reviews written before per-review isolation.
+  const requestId = base => isolatedRehearsal === true
+    ? 'photo-' + createHash('sha256').update(`github-hybrid:${id}:${base}`).digest('hex') : base;
+  return deepFreeze({
+    reviewId: id, stageRequestId: requestId(bound.stageRequestId), rollbackRequestId: requestId(bound.rollbackRequestId),
+    authorization: structuredClone(open.authorization),
+    ...(bound.rehearsalPlan ? { rehearsalPlan: structuredClone(bound.rehearsalPlan) } : {}),
+  });
+}
 
 // Trusted host adapter for one approved production promotion. Recording an
 // approval publishes nothing. The host acts on an exact intent from the current
@@ -111,9 +118,16 @@ export function createPhotoProductionExecutor({
 
   // Record only verified public Hosting readback. Anything else leaves the
   // claimed approval uncertain for another read-only reconciliation.
-  async function readback(request) {
+  async function readback(open, request = protectedRequest(open)) {
     try {
       const observed = await verifyPromotion(request);
+      if (selectedPublisher === 'github-hybrid' && request.rehearsalPlan && observed?.status === 'failed-before-stage') {
+        const evidence = await currentEvidence({ ...open.record.actor, repositoryAdmin: true }, now());
+        if (isDeepStrictEqual(evidence, open.record.bound)) {
+          return deepFreeze(approvals.recordFailedBeforeStage(request.reviewId, observed.githubRunId));
+        }
+        return uncertain(request.reviewId);
+      }
       const verified = approvals.recordVerified(request.reviewId, {
         commit: observed?.commit, version: observed?.version,
         origins: Array.isArray(observed?.origins) ? [...observed.origins] : null,
@@ -134,7 +148,7 @@ export function createPhotoProductionExecutor({
       request = protectedRequest(claimed);
       await applyPromotion(request);
     } catch { return uncertain(open.record.id); }
-    return readback(request);
+    return readback(open, request);
   }
 
   // A rejection means this call claimed nothing and made no provider call.
@@ -196,7 +210,7 @@ export function createPhotoProductionExecutor({
         const open = readApproval(request);
         if (open.claimedAt === null) refuse('Only a claimed Photo production approval can be reconciled');
         claim.held = true;
-        return readback(protectedRequest(open));
+        return readback(open);
       });
     },
 

@@ -129,6 +129,7 @@ export function preparePhotoProductionReview({ snapshot, actor, now = Date.now }
     target, id: randomUUID(), issuedAt, expiresAt: issuedAt + reviewLifetime,
     actor: photoProductionReviewer(actor), bound: bindObservedPhoto(snapshot, issuedAt),
   };
+  if (record.bound.rehearsalPlan) record.isolatedRehearsal = true;
   const { authorization, restored, rehearsalPlan } = record.bound;
   return {
     record,

@@ -30,6 +30,9 @@ const sourceFields = ['repositoryId', 'runId', 'artifactId', 'commit', 'version'
 const authorizationFields = [...sourceFields, 'preview', 'liveBaseline', 'liveBaselineCommit', 'liveBaselineVersion'];
 const releaseFields = ['name', 'version', 'message'];
 const pdfFields = ['stageRelease', 'restoredRelease', 'baselineVersion', 'restoredVersion'];
+const rehearsalWrites = ['stage-intent.json', 'stage-verified.json', 'rollback-intent.json',
+  'hybrid-production-authorization.json', 'production-authorization.json', 'production-intent.json',
+  'production-version.json', 'production-rollback-intent.json', 'hybrid-production-receipt.json'];
 
 const matches = (pattern, value) => typeof value === 'string' && pattern.exec(value)?.[0] === value;
 const positiveInt = value => Number.isSafeInteger(value) && value > 0;
@@ -197,7 +200,8 @@ function recordedPublication(report, expected, authorization) {
 // Invoke only from the existing trusted Photo production executor. Its durable
 // claim, operator check and authority policy precede this provider selection.
 export async function createPhotoGithubHybridPublisher({
-  handoffRoot, readPdfRollbackProof, dispatchWorkflow, readGithubRun, readPublishedHosting, verifyRecordedPromotion, now = Date.now,
+  handoffRoot, readPdfRollbackProof, dispatchWorkflow, readGithubRun, readPublishedHosting, verifyRecordedPromotion,
+  recovery, now = Date.now,
 } = {}) {
   const verifyInterrupted = typeof verifyRecordedPromotion === 'function';
   if (typeof handoffRoot !== 'string' || !isAbsolute(handoffRoot) ||
@@ -208,6 +212,30 @@ export async function createPhotoGithubHybridPublisher({
   }
   if (!(await lstat(handoffRoot)).isDirectory()) throw new Error('Expected the protected Photo hybrid handoff directory');
   const root = await realpath(handoffRoot);
+  let stores;
+  if (recovery !== undefined) {
+    if (!verifyInterrupted || !matches(commitPattern, recovery.workflowCommit) ||
+        typeof recovery.storeRoot !== 'string' || !isAbsolute(recovery.storeRoot) ||
+        !(await lstat(recovery.storeRoot)).isDirectory()) throw new TypeError('Expected the pinned hybrid recovery store');
+    stores = await realpath(recovery.storeRoot);
+  }
+
+  async function failedBeforeStage(request, expected, run) {
+    if (!stores || !request.rehearsalPlan || run.conclusion !== 'failure' ||
+        expected.githubCommit !== recovery.workflowCommit) return false;
+    const { reviewId, handoffSha256, githubRunId, githubCommit } = expected;
+    const stage = join(stores, request.stageRequestId);
+    if (!(await lstat(stage)).isDirectory() || await realpath(stage) !== stage) return false;
+    const claimFile = join(stores, request.stageRequestId + '.hybrid-claim.json');
+    const claim = JSON.parse((await readHandoff(claimFile)).toString('utf8'));
+    if (!isDeepStrictEqual(claim, { reviewId, handoffSha256, githubRunId, githubRunAttempt: 1, githubCommit })) return false;
+    // The pinned workflow writes its durable intent before any channel release.
+    // Missing or unreadable directories may never establish that proof.
+    for (const filename of rehearsalWrites) {
+      if (await exists(join(stage, filename))) return false;
+    }
+    return (await lstat(stage)).isDirectory() && await realpath(stage) === stage;
+  }
 
   function clock() {
     const value = now();
@@ -258,6 +286,9 @@ export async function createPhotoGithubHybridPublisher({
       if (verifyInterrupted) {
         const expected = { reviewId: request.reviewId, handoffSha256: createHash('sha256').update(bytes).digest('hex'),
           photoCommit: commit, photoVersion: version, githubRunId: run.id, githubCommit: run.head_sha };
+        if (await failedBeforeStage(request, expected, run).catch(() => false)) {
+          return { status: 'failed-before-stage', githubRunId: run.id };
+        }
         let report;
         try { report = await verifyRecordedPromotion(expected); }
         catch { throw new Error('The protected Photo production intent could not be verified'); }
