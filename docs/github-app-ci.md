@@ -2,6 +2,8 @@
 
 **Status:** design and installation contract. The GitHub App registration, webhook service, installation records, and migration for the inventory below are not yet implemented. Installing the App or disabling GitHub Actions is not implied by this document.
 
+**Private-repository policy code:** `github-app/private-repository-policy.mjs` now contains a small, tested fail-closed eligibility gate for selected private repositories and exact repo-bound push/PR deliveries. It is not a webhook receiver, installation synchronizer, CI bridge, or installable App; those components still need implementation and deployment.
+
 ## Product boundary
 
 GitHub remains the code host and the place for pull requests, reviews, and protected branches. One generic Cheaply Git GitHub App connects a selected private GitHub repository to its private Cheaply Git repository. The App moves CI checks and artifact production to Cheaply Git; it does not replace GitHub repository hosting, pull-request review, identity, or branch protection. Release publishing stays in a separate trusted publisher with provider credentials that CI runners cannot read.
@@ -43,6 +45,8 @@ Each private repository gets a short `README.md` section linking to this shared 
 7. **Prove release safety:** stage the exact verified artifact, test rollback to the recorded baseline, and verify the live/preview endpoints and UI. No production switch occurs before the project's own acceptance gate passes.
 8. **Switch required checks for this repo:** add the Cheaply Git App's named check to the existing protected branch rule, wait for a clean required run, and only then disable or remove the redundant costly GitHub Actions jobs through a reviewed change. Preserve GitHub-only security, compliance, or administrative workflows when needed. Never disable branch protection or allow a paid hosted fallback as a workaround.
 9. **Record and recover:** write the source SHA, mirror freshness, workflow/run/attempt, runner profile, artifact digest, publisher target, deployed revision, and rollback receipt in the project's `README.md` and Maintain. Document how to pause App dispatch and restore the prior GitHub workflow without overwriting refs.
+
+The repository currently exercises the private-repository policy kernel with `node --test github-app/private-repository-policy.test.mjs`. The eventual HTTP receiver must call the same policy only after verifying the webhook HMAC and fetching fresh authenticated GitHub installation/repository metadata. Webhook payload visibility and selection fields alone are not sufficient authority.
 
 ## Check and run identity
 
