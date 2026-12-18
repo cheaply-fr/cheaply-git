@@ -77,6 +77,7 @@ export function authorizePrivateDelivery({
   binding,
   event,
   after,
+  ref,
 }) {
   if (!repository || !repositoryId(repository.id) || repository.private !== true ||
       repository.archived === true || repository.fork === true) {
@@ -93,8 +94,18 @@ export function authorizePrivateDelivery({
   if (!['push', 'pull_request'].includes(event)) {
     reject('event_not_supported', 'Only configured source events can schedule CI.');
   }
+  if (event === 'push' &&
+      (typeof ref !== 'string' || !/^refs\/heads\/[A-Za-z0-9._/-]{1,240}$/.test(ref) ||
+       !Array.isArray(binding.allowedPushRefs) || !binding.allowedPushRefs.includes(ref))) {
+    reject('ref_not_authorized', 'Push ref is not explicitly enabled by the repository binding.');
+  }
+  if (event === 'pull_request' &&
+      (typeof ref !== 'string' || !/^refs\/heads\/[A-Za-z0-9._/-]{1,240}$/.test(ref) ||
+       !Array.isArray(binding.allowedPullRequestBaseRefs) || !binding.allowedPullRequestBaseRefs.includes(ref))) {
+    reject('ref_not_authorized', 'Pull request base ref is not explicitly enabled by the repository binding.');
+  }
   if (typeof after !== 'string' || !SHA_PATTERN.test(after)) {
     reject('invalid_commit', 'The delivery does not identify a full commit SHA.');
   }
-  return Object.freeze({ repositoryId: repository.id, commitSha: after.toLowerCase(), event });
+  return Object.freeze({ repositoryId: repository.id, commitSha: after.toLowerCase(), event, ref });
 }

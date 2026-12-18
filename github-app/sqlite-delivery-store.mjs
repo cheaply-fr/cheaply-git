@@ -3,6 +3,7 @@ import { dirname, isAbsolute, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 const SHA = /^(?!0{40}$)[0-9a-f]{40}$/i;
+const REF = /^refs\/heads\/[A-Za-z0-9._/-]{1,240}$/;
 const DELIVERY_ID = /^[0-9a-f-]{16,80}$/i;
 const WORKER_ID = /^[a-zA-Z0-9._:-]{1,128}$/;
 const EVENTS = new Set(['push', 'pull_request']);
@@ -24,6 +25,7 @@ function validateRecord(record) {
       !Number.isSafeInteger(record.installationId) || record.installationId <= 0 ||
       !Number.isSafeInteger(record.repositoryId) || record.repositoryId <= 0 ||
       typeof record.commitSha !== 'string' || !SHA.test(record.commitSha) ||
+      typeof record.ref !== 'string' || !REF.test(record.ref) ||
       !EVENTS.has(record.event) ||
       (record.action !== null && typeof record.action !== 'string') ||
       (record.pullRequestNumber !== null &&
@@ -39,6 +41,7 @@ function publicRecord(row) {
     installationId: row.installation_id,
     repositoryId: row.repository_id,
     commitSha: row.commit_sha,
+    ref: row.ref,
     event: row.event,
     action: row.action,
     pullRequestNumber: row.pull_request_number,
@@ -70,6 +73,7 @@ export function createSQLiteDeliveryStore(filename) {
         installation_id INTEGER NOT NULL CHECK (installation_id > 0),
         repository_id INTEGER NOT NULL CHECK (repository_id > 0),
         commit_sha TEXT NOT NULL CHECK (length(commit_sha) = 40),
+        ref TEXT NOT NULL CHECK (substr(ref, 1, 11) = 'refs/heads/' AND length(ref) <= 250),
         event TEXT NOT NULL CHECK (event IN ('push', 'pull_request')),
         action TEXT,
         pull_request_number INTEGER CHECK (pull_request_number IS NULL OR pull_request_number > 0),
@@ -93,8 +97,8 @@ export function createSQLiteDeliveryStore(filename) {
 
   const insert = db.prepare(`
     INSERT INTO github_ci_deliveries
-      (delivery_id, installation_id, repository_id, commit_sha, event, action, pull_request_number, status, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?)
+      (delivery_id, installation_id, repository_id, commit_sha, ref, event, action, pull_request_number, status, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)
     ON CONFLICT(delivery_id) DO NOTHING
   `);
   const byId = db.prepare('SELECT * FROM github_ci_deliveries WHERE delivery_id = ?');
@@ -140,14 +144,14 @@ export function createSQLiteDeliveryStore(filename) {
       return transaction(() => {
         const inserted = insert.run(
           record.deliveryId, record.installationId, record.repositoryId, recordSha,
-          record.event, record.action, record.pullRequestNumber, now,
+          record.ref, record.event, record.action, record.pullRequestNumber, now,
         );
         if (inserted.changes === 1) return Object.freeze({ status: 'queued' });
         const existing = byId.get(record.deliveryId);
         if (!existing) reject('delivery_conflict', 'Delivery ID conflict could not be reconciled.');
         const same = existing.installation_id === record.installationId &&
           existing.repository_id === record.repositoryId && existing.commit_sha === recordSha &&
-          existing.event === record.event && existing.action === record.action &&
+          existing.ref === record.ref && existing.event === record.event && existing.action === record.action &&
           existing.pull_request_number === record.pullRequestNumber;
         if (!same) reject('delivery_conflict', 'A previously accepted delivery ID has different source identity.');
         return Object.freeze({ status: 'duplicate' });

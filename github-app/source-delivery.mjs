@@ -21,14 +21,18 @@ function validId(value) {
   return Number.isSafeInteger(value) && value > 0;
 }
 
-function sourceSha(event, payload, repositoryId) {
-  if (event === 'push') return payload.after;
+function sourceEvent(event, payload, repositoryId) {
+  if (event === 'push') return { sha: payload.after, ref: payload.ref };
   const action = payload.action;
   if (event === 'pull_request' && ['opened', 'reopened', 'synchronize'].includes(action)) {
     if (payload.pull_request?.head?.repo?.id !== repositoryId) {
       reject('fork_not_supported', 'Pull requests from forks require a separate approved private-source policy.');
     }
-    return payload.pull_request?.head?.sha;
+    const baseRef = payload.pull_request?.base?.ref;
+    return {
+      sha: payload.pull_request?.head?.sha,
+      ref: typeof baseRef === 'string' ? `refs/heads/${baseRef}` : null,
+    };
   }
   reject('event_not_scheduled', 'This signed GitHub event action does not schedule source CI.');
 }
@@ -88,13 +92,14 @@ export async function acceptGitHubSourceDelivery({
       repositories: repositoryPage.repositories,
       approvedRepositoryIds,
     });
-    const commitSha = sourceSha(event, delivery.payload, repositoryId);
+    const source = sourceEvent(event, delivery.payload, repositoryId);
     authorized = authorizePrivateDelivery({
       repository,
       installationRepositoryIds: selectedIds,
       binding,
       event,
-      after: commitSha,
+      after: source.sha,
+      ref: source.ref,
     });
   } catch (error) {
     if (error instanceof PrivateRepositoryPolicyError) {
@@ -108,6 +113,7 @@ export async function acceptGitHubSourceDelivery({
     installationId,
     repositoryId: authorized.repositoryId,
     commitSha: authorized.commitSha,
+    ref: authorized.ref,
     event: authorized.event,
     action: delivery.payload.action ?? null,
     pullRequestNumber: event === 'pull_request' ? delivery.payload.number ?? null : null,
@@ -120,6 +126,7 @@ export async function acceptGitHubSourceDelivery({
     deliveryId,
     repositoryId: authorized.repositoryId,
     commitSha: authorized.commitSha,
+    ref: authorized.ref,
     event: authorized.event,
   });
 }

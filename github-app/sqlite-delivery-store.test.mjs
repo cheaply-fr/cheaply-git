@@ -11,6 +11,7 @@ const base = {
   installationId: 81,
   repositoryId: 17,
   commitSha: 'a'.repeat(40),
+  ref: 'refs/heads/main',
   event: 'push',
   action: null,
   pullRequestNumber: null,
@@ -35,7 +36,7 @@ test('durably queues a delivery and returns the same record after reopening', (t
   const { filename, store } = fixture(t);
   assert.deepEqual(store.acceptAndQueue(base, 1234), { status: 'queued' });
   assert.deepEqual(store.get(deliveryId), {
-    deliveryId, installationId: 81, repositoryId: 17, commitSha: 'a'.repeat(40),
+    deliveryId, installationId: 81, repositoryId: 17, commitSha: 'a'.repeat(40), ref: 'refs/heads/main',
     event: 'push', action: null, pullRequestNumber: null, status: 'queued', createdAt: 1234,
     claimCount: 0, workerId: null, leaseExpiresAt: null, runId: null, lastErrorCode: null,
   });
@@ -50,6 +51,7 @@ test('delivery ID is idempotent and cannot be reused for a different source tupl
   assert.equal(store.acceptAndQueue(base, 100).status, 'queued');
   assert.equal(store.acceptAndQueue(base, 200).status, 'duplicate');
   rejectsCode(() => store.acceptAndQueue({ ...base, commitSha: 'b'.repeat(40) }, 300), 'delivery_conflict');
+  rejectsCode(() => store.acceptAndQueue({ ...base, ref: 'refs/heads/feature' }, 400), 'delivery_conflict');
   assert.equal(store.get(deliveryId).commitSha, 'a'.repeat(40));
 });
 

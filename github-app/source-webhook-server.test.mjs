@@ -12,7 +12,10 @@ const deliveryId = '4c4a4b95-52d3-4f4f-9f35-5ddffceca600';
 const installationId = 81;
 const repositoryId = 17;
 const sha = 'a'.repeat(40);
-const binding = { githubRepositoryId: repositoryId, enabled: true, sourceDirection: 'github-to-cheaply-git' };
+const binding = {
+  githubRepositoryId: repositoryId, enabled: true, sourceDirection: 'github-to-cheaply-git',
+  allowedPushRefs: ['refs/heads/main'], allowedPullRequestBaseRefs: ['refs/heads/main'],
+};
 
 function signed(payload, id = deliveryId) {
   const rawBody = Buffer.from(JSON.stringify(payload));
@@ -57,6 +60,7 @@ test('HTTP webhook verifies and queues one private push durably, then deduplicat
   assert.deepEqual(await first.json(), { status: 'queued', deliveryId });
   assert.equal(store.get(deliveryId).status, 'queued');
   assert.equal(store.get(deliveryId).commitSha, sha);
+  assert.equal(store.get(deliveryId).ref, 'refs/heads/main');
 
   const duplicate = await fetch(url, { method: 'POST', headers: request.headers, body: request.rawBody });
   assert.equal(duplicate.status, 200);

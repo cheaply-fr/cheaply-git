@@ -7,7 +7,10 @@ import {
 } from './private-repository-policy.mjs';
 
 const privateRepo = (id, extra = {}) => ({ id, private: true, archived: false, fork: false, ...extra });
-const binding = { githubRepositoryId: 17, enabled: true, sourceDirection: 'github-to-cheaply-git' };
+const binding = {
+  githubRepositoryId: 17, enabled: true, sourceDirection: 'github-to-cheaply-git',
+  allowedPushRefs: ['refs/heads/main'], allowedPullRequestBaseRefs: ['refs/heads/main'],
+};
 const sha = 'a'.repeat(40);
 
 function rejectsCode(fn, code) {
@@ -56,11 +59,11 @@ test('rejects unapproved, omitted and duplicate repository IDs', () => {
 
 test('accepts only an enabled exact private-repository push or pull request', () => {
   assert.deepEqual(authorizePrivateDelivery({
-    repository: privateRepo(17), installationRepositoryIds: [17], binding, event: 'push', after: sha,
-  }), { repositoryId: 17, commitSha: sha, event: 'push' });
+    repository: privateRepo(17), installationRepositoryIds: [17], binding, event: 'push', after: sha, ref: 'refs/heads/main',
+  }), { repositoryId: 17, commitSha: sha, event: 'push', ref: 'refs/heads/main' });
   assert.deepEqual(authorizePrivateDelivery({
-    repository: privateRepo(17), installationRepositoryIds: [17], binding, event: 'pull_request', after: sha,
-  }), { repositoryId: 17, commitSha: sha, event: 'pull_request' });
+    repository: privateRepo(17), installationRepositoryIds: [17], binding, event: 'pull_request', after: sha, ref: 'refs/heads/main',
+  }), { repositoryId: 17, commitSha: sha, event: 'pull_request', ref: 'refs/heads/main' });
 });
 
 test('delivery gate fails closed for public, unselected, wrong binding, direction or event', () => {
@@ -75,8 +78,17 @@ test('delivery gate fails closed for public, unselected, wrong binding, directio
   ];
   for (const [changes, code] of cases) {
     rejectsCode(() => authorizePrivateDelivery({
-      repository: privateRepo(17), installationRepositoryIds: [17], binding, event: 'push', after: sha,
+      repository: privateRepo(17), installationRepositoryIds: [17], binding, event: 'push', after: sha, ref: 'refs/heads/main',
       ...changes,
     }), code);
   }
+});
+
+test('requires explicit exact branch allowlists for push and pull request', () => {
+  rejectsCode(() => authorizePrivateDelivery({
+    repository: privateRepo(17), installationRepositoryIds: [17], binding, event: 'push', after: sha, ref: 'refs/heads/feature',
+  }), 'ref_not_authorized');
+  rejectsCode(() => authorizePrivateDelivery({
+    repository: privateRepo(17), installationRepositoryIds: [17], binding, event: 'pull_request', after: sha, ref: 'refs/heads/release',
+  }), 'ref_not_authorized');
 });

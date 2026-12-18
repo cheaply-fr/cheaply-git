@@ -8,16 +8,22 @@ const repositoryId = 17;
 const installationId = 81;
 const sha = 'a'.repeat(40);
 const repo = { id: repositoryId, private: true, archived: false, fork: false };
-const binding = { githubRepositoryId: repositoryId, enabled: true, sourceDirection: 'github-to-cheaply-git' };
+const binding = {
+  githubRepositoryId: repositoryId, enabled: true, sourceDirection: 'github-to-cheaply-git',
+  allowedPushRefs: ['refs/heads/main'], allowedPullRequestBaseRefs: ['refs/heads/main'],
+};
 
 function makeRequest(event, changes = {}) {
   const payload = {
     installation: { id: installationId },
     repository: { id: repositoryId, private: true },
     after: sha,
+    ref: 'refs/heads/main',
     action: event === 'pull_request' ? 'opened' : undefined,
     number: event === 'pull_request' ? 42 : undefined,
-    pull_request: event === 'pull_request' ? { head: { sha, repo: { id: repositoryId } } } : undefined,
+    pull_request: event === 'pull_request' ? {
+      head: { sha, repo: { id: repositoryId } }, base: { ref: 'main' },
+    } : undefined,
     ...changes,
   };
   const rawBody = Buffer.from(JSON.stringify(payload));
@@ -50,11 +56,11 @@ function rejectsCode(promise, code) {
 test('fresh private selected installation and exact binding are required before durable enqueue', async () => {
   const adapters = createAdapters();
   const result = await run('push', adapters, {});
-  assert.deepEqual(result, { status: 'queued', deliveryId: '4c4a4b95-52d3-4f4f-9f35-5ddffceca600', repositoryId, commitSha: sha, event: 'push' });
+  assert.deepEqual(result, { status: 'queued', deliveryId: '4c4a4b95-52d3-4f4f-9f35-5ddffceca600', repositoryId, commitSha: sha, ref: 'refs/heads/main', event: 'push' });
   assert.equal(adapters.calls.queue.length, 1);
   assert.deepEqual(adapters.calls.queue[0], {
     deliveryId: '4c4a4b95-52d3-4f4f-9f35-5ddffceca600', installationId, repositoryId,
-    commitSha: sha, event: 'push', action: null, pullRequestNumber: null,
+    commitSha: sha, ref: 'refs/heads/main', event: 'push', action: null, pullRequestNumber: null,
   });
 });
 
@@ -68,6 +74,12 @@ test('supports only same-repository pull requests and exact full head SHA', asyn
     pull_request: { head: { sha, repo: { id: 99 } } },
   }), 'fork_not_supported');
   assert.equal(fork.calls.queue.length, 0);
+});
+
+test('rejects a push to a branch outside the exact binding allowlist', async () => {
+  const adapters = createAdapters();
+  await rejectsCode(run('push', adapters, { ref: 'refs/heads/feature' }), 'ref_not_authorized');
+  assert.equal(adapters.calls.queue.length, 0);
 });
 
 test('refuses public repo, all-repo installation and incomplete installation pagination', async () => {
