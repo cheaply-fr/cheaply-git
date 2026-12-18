@@ -1,0 +1,108 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createSQLiteDeliveryStore, DeliveryStoreError } from './sqlite-delivery-store.mjs';
+
+const deliveryId = '4c4a4b95-52d3-4f4f-9f35-5ddffceca600';
+const base = {
+  deliveryId,
+  installationId: 81,
+  repositoryId: 17,
+  commitSha: 'a'.repeat(40),
+  event: 'push',
+  action: null,
+  pullRequestNumber: null,
+};
+
+function fixture(t) {
+  const directory = mkdtempSync(join(tmpdir(), 'cheaply-github-app-store-'));
+  const filename = join(directory, 'state', 'deliveries.sqlite');
+  const store = createSQLiteDeliveryStore(filename);
+  t.after(() => {
+    try { store.close(); } catch { /* Test may have closed or reopened it. */ }
+    rmSync(directory, { recursive: true, force: true });
+  });
+  return { directory, filename, store };
+}
+
+function rejectsCode(fn, code) {
+  assert.throws(fn, (error) => error instanceof DeliveryStoreError && error.code === code);
+}
+
+test('durably queues a delivery and returns the same record after reopening', (t) => {
+  const { filename, store } = fixture(t);
+  assert.deepEqual(store.acceptAndQueue(base, 1234), { status: 'queued' });
+  assert.deepEqual(store.get(deliveryId), {
+    deliveryId, installationId: 81, repositoryId: 17, commitSha: 'a'.repeat(40),
+    event: 'push', action: null, pullRequestNumber: null, status: 'queued', createdAt: 1234,
+    claimCount: 0, workerId: null, leaseExpiresAt: null, runId: null, lastErrorCode: null,
+  });
+  store.close();
+  const reopened = createSQLiteDeliveryStore(filename);
+  assert.equal(reopened.get(deliveryId).status, 'queued');
+  reopened.close();
+});
+
+test('delivery ID is idempotent and cannot be reused for a different source tuple', (t) => {
+  const { store } = fixture(t);
+  assert.equal(store.acceptAndQueue(base, 100).status, 'queued');
+  assert.equal(store.acceptAndQueue(base, 200).status, 'duplicate');
+  rejectsCode(() => store.acceptAndQueue({ ...base, commitSha: 'b'.repeat(40) }, 300), 'delivery_conflict');
+  assert.equal(store.get(deliveryId).commitSha, 'a'.repeat(40));
+});
+
+test('concurrent store connections accept one unique delivery only', (t) => {
+  const { filename, store } = fixture(t);
+  const other = createSQLiteDeliveryStore(filename);
+  try {
+    const results = [store.acceptAndQueue(base, 100), other.acceptAndQueue(base, 101)];
+    assert.deepEqual(results.map((result) => result.status).sort(), ['duplicate', 'queued']);
+  } finally {
+    other.close();
+    store.close();
+  }
+});
+
+test('claim lease is exclusive, recoverable after expiry, and bound to its worker', (t) => {
+  const { store } = fixture(t);
+  store.acceptAndQueue(base, 100);
+  const first = store.claimNext('worker-one', { now: 1000, leaseMs: 2000 });
+  assert.equal(first.status, 'claimed');
+  assert.equal(store.claimNext('worker-two', { now: 2000, leaseMs: 2000 }), null);
+  rejectsCode(() => store.complete(deliveryId, 'worker-two', { runId: 'native-1' }), 'claim_mismatch');
+  const second = store.claimNext('worker-two', { now: 3000, leaseMs: 2000 });
+  assert.equal(second.workerId, 'worker-two');
+  assert.equal(second.claimCount, 2);
+  rejectsCode(() => store.complete(deliveryId, 'worker-one', { runId: 'native-1' }), 'claim_mismatch');
+  const done = store.complete(deliveryId, 'worker-two', { runId: 'native-1' });
+  assert.equal(done.status, 'completed');
+  assert.equal(done.runId, 'native-1');
+  assert.equal(store.claimNext('worker-three', { now: 10_000 }), null);
+});
+
+test('releasing a claim requeues it without losing delivery identity', (t) => {
+  const { store } = fixture(t);
+  store.acceptAndQueue(base, 100);
+  store.claimNext('worker-one', { now: 1000 });
+  const released = store.release(deliveryId, 'worker-one', 'upstream_unavailable');
+  assert.equal(released.status, 'queued');
+  assert.equal(released.lastErrorCode, 'upstream_unavailable');
+  assert.equal(store.claimNext('worker-two', { now: 2000 }).claimCount, 2);
+});
+
+test('rejects invalid persistence paths and malformed queue records', () => {
+  rejectsCode(() => createSQLiteDeliveryStore(':memory:'), 'invalid_database_path');
+  rejectsCode(() => createSQLiteDeliveryStore('relative.sqlite'), 'invalid_database_path');
+  const directory = mkdtempSync(join(tmpdir(), 'cheaply-github-app-invalid-'));
+  const store = createSQLiteDeliveryStore(join(directory, 'db.sqlite'));
+  try {
+    rejectsCode(() => store.acceptAndQueue({ ...base, repositoryId: -1 }), 'invalid_record');
+    rejectsCode(() => store.acceptAndQueue({ ...base, commitSha: '0'.repeat(40) }), 'invalid_record');
+    rejectsCode(() => store.claimNext('worker', { now: 0, leaseMs: 999 }), 'invalid_claim');
+  } finally {
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
