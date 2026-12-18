@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 const MAX_RESPONSE_BYTES = 256 * 1024;
 const MAX_INPUTS = 20;
 const MAX_INPUT_BYTES = 16 * 1024;
@@ -88,12 +90,16 @@ export function createCheaplyGitActionsClient({
   baseUrl,
   token,
   repository,
+  artifactDownloadOrigins = [],
+  maxArtifactBytes = 512 * 1024 * 1024,
   fetchImpl = globalThis.fetch,
   requestTimeoutMs = 10_000,
 }) {
   if (typeof baseUrl !== 'string' || typeof token !== 'string' || token.length < 20 ||
       !repository || !validRepoId(repository.id) || !OWNER_OR_REPO.test(repository.owner ?? '') ||
       !OWNER_OR_REPO.test(repository.name ?? '') || typeof fetchImpl !== 'function' ||
+      !Array.isArray(artifactDownloadOrigins) ||
+      !Number.isSafeInteger(maxArtifactBytes) || maxArtifactBytes < 1024 || maxArtifactBytes > 1024 * 1024 * 1024 ||
       !Number.isSafeInteger(requestTimeoutMs) || requestTimeoutMs < 1000 || requestTimeoutMs > 30_000) {
     throw new TypeError('Cheaply Git Actions configuration is invalid.');
   }
@@ -107,6 +113,15 @@ export function createCheaplyGitActionsClient({
     throw new TypeError('Cheaply Git API must use HTTPS outside loopback tests.');
   }
   const apiBase = new URL(base.pathname.endsWith('/') ? base.pathname : `${base.pathname}/`, base.origin);
+  const allowedArtifactOrigins = new Set([base.origin]);
+  for (const origin of artifactDownloadOrigins) {
+    let parsed;
+    try { parsed = new URL(origin); } catch { throw new TypeError('Artifact download origins must be HTTPS origins.'); }
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) {
+      throw new TypeError('Artifact download origins must be clean HTTPS origins.');
+    }
+    allowedArtifactOrigins.add(parsed.origin);
+  }
   const repo = Object.freeze({ id: repository.id, owner: repository.owner, name: repository.name });
   const repoPath = `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`;
 
@@ -131,6 +146,23 @@ export function createCheaplyGitActionsClient({
     }
     if (response.status >= 300 && response.status < 400) fail('gitea_api_redirect_rejected', response.status);
     return boundedJson(response, statuses);
+  }
+
+  async function boundedArchive(response) {
+    if (response.status !== 200 || response.redirected || !response.body) fail('artifact_download_status', response.status);
+    const length = response.headers.get('content-length');
+    if (length !== null && (!/^\d+$/.test(length) || Number(length) > maxArtifactBytes)) {
+      fail('artifact_too_large', response.status);
+    }
+    const chunks = [];
+    let total = 0;
+    for await (const chunk of response.body) {
+      total += chunk.byteLength;
+      if (total > maxArtifactBytes) fail('artifact_too_large', response.status);
+      chunks.push(Buffer.from(chunk));
+    }
+    const archive = Buffer.concat(chunks, total);
+    return Object.freeze({ archive, size: total, digest: `sha256:${createHash('sha256').update(archive).digest('hex')}` });
   }
 
   return Object.freeze({
@@ -262,6 +294,83 @@ export function createCheaplyGitActionsClient({
         if (readCount >= totalCount || result.workflow_runs.length === 0) break;
       }
       return Object.freeze(matches);
+    },
+
+    async readRunArtifacts(expected) {
+      if (!expected || expected.repositoryId !== repo.id || !validRepoId(expected.runId) ||
+          !WORKFLOW.test(expected.workflowId ?? '') || !FULL_SHA.test(expected.expectedCommitSha ?? '') || !REF.test(expected.ref ?? '')) {
+        fail('workflow_run_expectation_invalid');
+      }
+      const run = await this.readWorkflowRun(expected);
+      if (run.status !== 'success' || run.conclusion !== 'success') fail('artifact_run_not_successful');
+      const result = await request(`${repoPath}/actions/runs/${expected.runId}/artifacts`);
+      if (!Array.isArray(result.artifacts) || result.artifacts.length > 200) fail('artifact_list_invalid');
+      const seen = new Set();
+      const artifacts = result.artifacts.map((artifact) => {
+        if (!artifact || !validRepoId(artifact.id) || seen.has(artifact.id) ||
+            typeof artifact.name !== 'string' || artifact.name.length < 1 || artifact.name.length > 200 ||
+            !Number.isSafeInteger(artifact.size_in_bytes) || artifact.size_in_bytes < 0 ||
+            artifact.size_in_bytes > maxArtifactBytes || artifact.expired !== false ||
+            typeof artifact.expires_at !== 'string' || !Number.isFinite(Date.parse(artifact.expires_at)) ||
+            Date.parse(artifact.expires_at) <= Date.now()) {
+          fail('artifact_metadata_invalid');
+        }
+        seen.add(artifact.id);
+        return Object.freeze({
+          id: artifact.id,
+          name: artifact.name,
+          sizeInBytes: artifact.size_in_bytes,
+          expiresAt: artifact.expires_at,
+        });
+      });
+      return Object.freeze(artifacts);
+    },
+
+    async downloadRunArtifact(input) {
+      const { artifactId, artifactName, ...expected } = input ?? {};
+      if (!Number.isSafeInteger(artifactId) || artifactId <= 0 ||
+          typeof artifactName !== 'string' || artifactName.length < 1 || artifactName.length > 200) {
+        fail('artifact_identity_invalid');
+      }
+      const artifacts = await this.readRunArtifacts(expected);
+      const matches = artifacts.filter((artifact) => artifact.id === artifactId && artifact.name === artifactName);
+      if (matches.length !== 1) fail('artifact_binding_mismatch');
+      let response;
+      try {
+        response = await fetchImpl(new URL(
+          `${apiBase.pathname}repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/actions/artifacts/${artifactId}/zip`,
+          apiBase.origin,
+        ), {
+          method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(requestTimeoutMs),
+          headers: { accept: 'application/zip', authorization: `token ${token}` },
+        });
+      } catch { fail('artifact_download_unavailable'); }
+      if (response.status !== 302) fail('artifact_download_redirect_required', response.status);
+      const location = response.headers.get('location');
+      if (!location) fail('artifact_download_location_missing');
+      let target;
+      try { target = new URL(location, apiBase.origin); } catch { fail('artifact_download_location_invalid'); }
+      if (target.protocol !== 'https:' || target.username || target.password || target.hash ||
+          !allowedArtifactOrigins.has(target.origin)) fail('artifact_download_origin_rejected');
+      let archiveResponse;
+      try {
+        // Signed blob URLs are fetched without forwarding the repository token.
+        archiveResponse = await fetchImpl(target, {
+          method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(requestTimeoutMs),
+          headers: { accept: 'application/zip' },
+        });
+      } catch { fail('artifact_blob_unavailable'); }
+      const downloaded = await boundedArchive(archiveResponse);
+      if (matches[0].sizeInBytes > 0 && downloaded.size !== matches[0].sizeInBytes) fail('artifact_size_mismatch');
+      return Object.freeze({
+        repositoryId: repo.id,
+        runId: expected.runId,
+        artifactId,
+        artifactName,
+        sizeInBytes: downloaded.size,
+        artifactDigest: downloaded.digest,
+        archive: downloaded.archive,
+      });
     },
   });
 }

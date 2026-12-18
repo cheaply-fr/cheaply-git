@@ -201,7 +201,7 @@ export function createPrivateCiWorker({
           return finishFailure(record, binding, check.checkRunId, 'workflow_failed', runId);
         }
 
-        const evidence = successfulEvidence(await verifyArtifact({ record, binding, run }), run);
+        const evidence = successfulEvidence(await verifyArtifact({ record, binding, run, actions }), run);
         await checkRuns.complete({
           installationId: record.installationId,
           repositoryId: record.repositoryId,

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createCheaplyGitActionsClient, CheaplyGitActionsError } from './cheaply-git-actions.mjs';
 
 const baseUrl = 'https://git.cheaply.fr/api/v1';
@@ -250,6 +251,72 @@ test('requires a bounded persistent-looking HTTPS API base and repository-bound 
       baseUrl, token, repository, fetchImpl: async () => response({}), ...input,
     }), TypeError);
   }
+  assert.throws(() => createCheaplyGitActionsClient({
+    baseUrl, token, repository, artifactDownloadOrigins: ['http://blob.test'], fetchImpl: async () => response({}),
+  }), TypeError);
+});
+
+test('lists and downloads only an unexpired artifact of the exact successful workflow run', async () => {
+  const calls = [];
+  const archive = Buffer.from('zip-fixture-content');
+  const api = createCheaplyGitActionsClient({
+    baseUrl, token, repository, artifactDownloadOrigins: ['https://blob.test'],
+    fetchImpl: async (url, options) => {
+      const parsed = new URL(url);
+      calls.push({ url: parsed, options });
+      if (parsed.origin === 'https://blob.test') {
+        assert.equal(options.headers.authorization, undefined);
+        return new Response(archive, { status: 200, headers: { 'content-length': String(archive.length) } });
+      }
+      if (parsed.pathname.endsWith('/actions/runs/812')) return response(runResponse({ status: 'success', conclusion: 'success' }));
+      if (parsed.pathname.endsWith('/actions/runs/812/artifacts')) return response({ artifacts: [{
+        id: 501, name: 'site-evidence', size_in_bytes: archive.length, expired: false,
+        expires_at: '2030-01-01T00:00:00Z',
+      }] });
+      if (parsed.pathname.endsWith('/actions/artifacts/501/zip')) return new Response(null, {
+        status: 302, headers: { location: 'https://blob.test/signed-download?key=short-lived' },
+      });
+      throw new Error('unexpected path');
+    },
+  });
+  const downloaded = await api.downloadRunArtifact({ ...expected, artifactId: 501, artifactName: 'site-evidence' });
+  assert.equal(downloaded.repositoryId, repository.id);
+  assert.equal(downloaded.runId, expected.runId);
+  assert.equal(downloaded.artifactDigest, `sha256:${createHash('sha256').update(archive).digest('hex')}`);
+  assert.deepEqual(downloaded.archive, archive);
+  assert.equal(calls.length, 4);
+  assert.equal(calls[2].options.headers.authorization, `token ${token}`);
+  assert.equal(calls[3].options.headers.authorization, undefined);
+});
+
+test('rejects artifact redirects outside the configured HTTPS origins', async () => {
+  const api = createCheaplyGitActionsClient({
+    baseUrl, token, repository,
+    fetchImpl: async (url) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith('/actions/runs/812')) return response(runResponse({ status: 'success', conclusion: 'success' }));
+      if (path.endsWith('/actions/runs/812/artifacts')) return response({ artifacts: [{
+        id: 501, name: 'site-evidence', size_in_bytes: 10, expired: false, expires_at: '2030-01-01T00:00:00Z',
+      }] });
+      return new Response(null, { status: 302, headers: { location: 'https://unapproved.example/steal' } });
+    },
+  });
+  await assert.rejects(api.downloadRunArtifact({ ...expected, artifactId: 501, artifactName: 'site-evidence' }),
+    (error) => error.code === 'artifact_download_origin_rejected');
+});
+
+test('refuses artifacts for unsuccessful workflow runs and oversized metadata', async () => {
+  const failedRun = client(async () => response(runResponse({ status: 'failure', conclusion: 'failure' })));
+  await assert.rejects(failedRun.readRunArtifacts(expected), (error) => error.code === 'artifact_run_not_successful');
+
+  const oversized = client(async (url) => {
+    if (new URL(url).pathname.endsWith('/actions/runs/812')) return response(runResponse({ status: 'success', conclusion: 'success' }));
+    return response({ artifacts: [{
+      id: 501, name: 'site-evidence', size_in_bytes: 512 * 1024 * 1024 + 1,
+      expired: false, expires_at: '2030-01-01T00:00:00Z',
+    }] });
+  });
+  await assert.rejects(oversized.readRunArtifacts(expected), (error) => error.code === 'artifact_metadata_invalid');
 });
 
 test('rejects absent, invalid JSON, and oversized API responses', async () => {
