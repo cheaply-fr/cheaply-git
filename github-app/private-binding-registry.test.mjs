@@ -80,6 +80,19 @@ test('fails closed on all-repository, public, unapproved, or incomplete GitHub i
   }
 });
 
+test('rejects a mixed private/public installation before reading or writing any Cheaply Git mapping', async (t) => {
+  const f = fixture(t, { repositories: [
+    { id: 17, private: true, archived: false, fork: false, full_name: 'cheaply-fr/pdfeditor-cheaply-fr' },
+    { id: 18, private: false, archived: false, fork: false, full_name: 'cheaply-fr/public-project' },
+  ] });
+
+  await assert.rejects(f.registry.initialize(), (error) =>
+    error.code === 'installation_selection_not_approved_private');
+
+  assert.equal(f.store.getPrivateBinding(17), null);
+  assert.deepEqual(f.calls.map(([kind]) => kind), ['installation', 'repositories']);
+});
+
 test('rejects a public, archived, or wrong-identity Cheaply Git destination without creating a binding', async (t) => {
   const cases = [
     [{ private: false }, 'cheaply_git_repository_readback_mismatch'],
