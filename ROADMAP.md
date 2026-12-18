@@ -22,6 +22,16 @@ Operate Cheaply Git as an independent Git and software delivery service. Teams u
 
 A clean Compose installation served the browser setup form and accepted first-administrator creation through that form. The account persisted and the setup form stayed closed after container recreation. Repository and CI acceptance are tracked above.
 
+## Current checkpoint — 2026-12-18 16:32 UTC
+
+Fresh read-only checks in this session found the private generic App seed repository at `https://git.cheaply.fr/ca-cfa37e57-ffa5-4276-a765-844fcd7768e0/cheaply-github-app`. The signed-in Brave Work account can open the repository, Settings, and Actions pages; no Forbidden response was present on those routes. This is a source repository, not a deployed App sign-in site: the webhook receiver and owner-binding UI remain undeployed, so there is no App login page to open yet. The live repository README still contains a stale bullet saying repository creation is pending Cheaply Auth sign-in; replace that text in a reviewed change.
+
+The live Actions page showed run 43, job 345, waiting with “No runner is online to pick up this job”; repository runner inventory showed **0**. The project README identifies the required validation label as `cheaply-github-app-node24`. No runner token was issued or runner registered in this check. Register a separately isolated repository-scoped runner only after the owner confirms the security-sensitive enrollment action; do not attach the Photo or PDF runner or use an unscoped host runner.
+
+The latest `Get-CheaplyGitBackupPreflight.ps1` read still found **zero** encrypted archive/checksum pairs, no pinned public recovery recipient, no R2 credential file, no registered startup fixture, and no startup receipt. It observed about 2.28 GB across the approved Gitea config/data capture mounts, with rollback-compatible SQLite state at that instant. C:, D:, and F: are separate physical disks on the same Windows host, so extra local capacity does not provide an independent recovery domain. Do not start a production backup that encrypts to the disposable fixture recipient or claim recoverability until an independently controlled recipient and off-host readback/restore path are established.
+
+This checkpoint is not a deployment or qualification. The existing per-pilot release gates, source authority rules, and required Google/R730 failover tests remain in force.
+
 ## Photo pilot
 
 PixelForge's menu release completed through Cheaply Git validation and the protected GitHub publishing lane: the recorded acceptance included six passing native checks, verified artifact evidence, a preview and rollback, production readiness, and desktop/mobile browser checks. A separate application-wide migration remains incomplete; additional runtime, backend, and portfolio workflows must retain their own per-feature acceptance gates. The generic GitHub App bridge is a design/rollout milestone and has not replaced GitHub workflows across the private repository inventory.
