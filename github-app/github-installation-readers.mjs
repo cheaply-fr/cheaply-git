@@ -44,6 +44,27 @@ function validateContentsReadToken(response, repositoryId, now) {
   return Object.freeze({ token: response.token, expiresAt: new Date(installationTokenExpiry(response.expires_at, now)).toISOString(), repositoryId });
 }
 
+function validateCheckWriteToken(response, repositoryId, now) {
+  if (typeof response.token !== 'string' || response.token.length < 20 ||
+      response.repository_selection !== 'selected' || !response.permissions ||
+      response.permissions.checks !== 'write' || response.permissions.metadata !== 'read' ||
+      Object.entries(response.permissions).some(([name, permission]) =>
+        !['checks', 'metadata'].includes(name) || permission !== (name === 'checks' ? 'write' : 'read')) ||
+      !Array.isArray(response.repositories) || response.repositories.length !== 1 ||
+      response.repositories[0]?.id !== repositoryId) {
+    fail('check_token_scope_invalid');
+  }
+  const expiresAt = installationTokenExpiry(response.expires_at, now, 'check_token_expiry_invalid');
+  if (expiresAt > now + 70 * 60_000) fail('check_token_expiry_invalid');
+  return Object.freeze({
+    token: response.token,
+    expiresAt,
+    repositorySelection: 'selected',
+    repositoryIds: Object.freeze([repositoryId]),
+    permissions: Object.freeze({ checks: 'write', metadata: 'read' }),
+  });
+}
+
 function base64url(value) {
   return Buffer.from(value).toString('base64url');
 }
@@ -241,6 +262,19 @@ export function createGitHubInstallationReaders({
         body: { repository_ids: [repositoryId], permissions: { contents: 'read' } },
       });
       return validateContentsReadToken(response, repositoryId, currentTime);
+    },
+
+    async createCheckWriteToken(installationId, repositoryId) {
+      if (!positiveId(installationId)) fail('installation_id_invalid');
+      if (!positiveId(repositoryId)) fail('repository_id_invalid');
+      const currentTime = now();
+      if (!Number.isSafeInteger(currentTime) || currentTime <= 0) fail('github_clock_invalid');
+      const response = await request(`/app/installations/${installationId}/access_tokens`, {
+        jwt: jwt(),
+        method: 'POST',
+        body: { repository_ids: [repositoryId], permissions: { checks: 'write', metadata: 'read' } },
+      });
+      return validateCheckWriteToken(response, repositoryId, currentTime);
     },
   });
 }

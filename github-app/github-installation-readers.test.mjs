@@ -156,6 +156,58 @@ test('creates a short-lived contents-read token restricted to exactly one select
   });
 });
 
+test('creates a Check Runs token restricted to checks write and metadata read for exactly one repo', async () => {
+  const calls = [];
+  const readers = makeReaders(async (url, options) => {
+    calls.push({ url: new URL(url), options });
+    return response({
+      token: 'ghs_exact_repository_checks_write_token',
+      expires_at: new Date(now + 60 * 60_000).toISOString(),
+      repository_selection: 'selected',
+      permissions: { checks: 'write', metadata: 'read' },
+      repositories: [{ id: 441, private: true }],
+    });
+  });
+  const result = await readers.createCheckWriteToken(installationId, 441);
+  assert.deepEqual(result, {
+    token: 'ghs_exact_repository_checks_write_token',
+    expiresAt: now + 60 * 60_000,
+    repositorySelection: 'selected',
+    repositoryIds: [441],
+    permissions: { checks: 'write', metadata: 'read' },
+  });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(JSON.parse(calls[0].options.body), {
+    repository_ids: [441],
+    permissions: { checks: 'write', metadata: 'read' },
+  });
+});
+
+test('rejects broader Check Runs token scopes, other repositories, and long expiry', async () => {
+  const cases = [
+    [{ repository_selection: 'all' }, 'check_token_scope_invalid'],
+    [{ permissions: { checks: 'write', metadata: 'read', contents: 'read' } }, 'check_token_scope_invalid'],
+    [{ permissions: { checks: 'write', metadata: 'write' } }, 'check_token_scope_invalid'],
+    [{ repositories: [{ id: 442 }] }, 'check_token_scope_invalid'],
+    [{ repositories: [{ id: 441 }, { id: 442 }] }, 'check_token_scope_invalid'],
+    [{ expires_at: new Date(now + 80 * 60_000).toISOString() }, 'check_token_expiry_invalid'],
+  ];
+  for (const [changes, code] of cases) {
+    const readers = makeReaders(async () => response({
+      token: 'ghs_exact_repository_checks_write_token',
+      expires_at: new Date(now + 60 * 60_000).toISOString(),
+      repository_selection: 'selected',
+      permissions: { checks: 'write', metadata: 'read' },
+      repositories: [{ id: 441 }],
+      ...changes,
+    }));
+    await assert.rejects(readers.createCheckWriteToken(installationId, 441), (error) => error.code === code);
+  }
+  const readers = makeReaders(async () => response({}));
+  await assert.rejects(readers.createCheckWriteToken(0, 441), (error) => error.code === 'installation_id_invalid');
+  await assert.rejects(readers.createCheckWriteToken(installationId, 0), (error) => error.code === 'repository_id_invalid');
+});
+
 test('rejects overbroad, mismatched, missing-repository and expired source tokens', async () => {
   const cases = [
     [{ repository_selection: 'all' }, 'contents_token_scope_invalid'],
