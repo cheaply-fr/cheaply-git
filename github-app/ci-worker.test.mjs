@@ -21,7 +21,7 @@ const binding = {
 };
 const source = { repositoryId: 17, cheaplyGitRepositoryId: 31, commitSha: sha, ref: `refs/heads/ci/github/17/${deliveryId}`, status: 'imported' };
 const expected = { repositoryId: 31, workflowId: 'ci.yml', ref: source.ref, commitSha: sha };
-const run = (changes = {}) => ({ ...expected, runId: 42, status: 'success', conclusion: 'success', ...changes });
+const run = (changes = {}) => ({ ...expected, runId: 42, attempt: 1, status: 'success', conclusion: 'success', ...changes });
 const evidence = {
   verified: true, artifactId: 77, artifactDigest: `sha256:${'b'.repeat(64)}`,
   repositoryId: 31, commitSha: sha, runId: 42, runAttempt: 1,
@@ -136,4 +136,12 @@ test('fails the GitHub check if native CI succeeds without exact artifact verifi
   assert.equal(result.code, 'artifact_evidence_invalid');
   assert.equal(h.calls.checksCompleted.at(-1).conclusion, 'failure');
   assert.equal(h.store.get(deliveryId).status, 'failed');
+});
+
+test('fails closed when injected artifact evidence names a different run attempt', async (t) => {
+  const h = harness(t, { verifyArtifact: async () => ({ ...evidence, runAttempt: 2 }) });
+  const result = await h.worker.processNext();
+  assert.equal(result.status, 'failed');
+  assert.equal(result.code, 'artifact_evidence_invalid');
+  assert.equal(h.calls.checksCompleted.at(-1).conclusion, 'failure');
 });

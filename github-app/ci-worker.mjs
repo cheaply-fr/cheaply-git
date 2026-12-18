@@ -41,7 +41,9 @@ function successfulEvidence(evidence, run) {
   if (!evidence || evidence.verified !== true || !Number.isSafeInteger(evidence.artifactId) || evidence.artifactId <= 0 ||
       typeof evidence.artifactDigest !== 'string' || !/^sha256:[0-9a-f]{64}$/i.test(evidence.artifactDigest) ||
       evidence.repositoryId !== run.repositoryId || evidence.commitSha?.toLowerCase() !== run.commitSha.toLowerCase() ||
-      evidence.runId !== run.runId || !Number.isSafeInteger(evidence.runAttempt) || evidence.runAttempt <= 0 ||
+      evidence.runId !== run.runId || !Number.isSafeInteger(run.attempt) || run.attempt <= 0 ||
+      evidence.runAttempt !== run.attempt ||
+      !Number.isSafeInteger(evidence.runAttempt) || evidence.runAttempt <= 0 ||
       typeof evidence.summary !== 'string' || evidence.summary.length < 1 || evidence.summary.length > 20_000) {
     fail('artifact_evidence_invalid');
   }
