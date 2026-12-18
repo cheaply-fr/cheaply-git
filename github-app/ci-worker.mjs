@@ -18,9 +18,9 @@ function validBinding(binding, record) {
       binding.sourceDirection !== 'github-to-cheaply-git' ||
       binding.githubRepositoryId !== record.repositoryId ||
       binding.installationId !== record.installationId ||
-      !COMPONENT.test(binding.githubOwner ?? '') || !COMPONENT.test(binding.githubRepository ?? '') ||
+      !COMPONENT.test(binding.githubOwner ?? '') || !COMPONENT.test(binding.githubRepositoryName ?? '') ||
       !Number.isSafeInteger(binding.cheaplyGitRepositoryId) || binding.cheaplyGitRepositoryId <= 0 ||
-      !COMPONENT.test(binding.cheaplyGitOwner ?? '') || !COMPONENT.test(binding.cheaplyGitRepository ?? '') ||
+      !COMPONENT.test(binding.cheaplyGitOwner ?? '') || !COMPONENT.test(binding.cheaplyGitRepositoryName ?? '') ||
       !COMPONENT.test(binding.workflowId ?? '') || !/\.ya?ml$/i.test(binding.workflowId) ||
       !REF.test(record.ref) || !SHA.test(record.commitSha)) {
     fail('private_binding_invalid');
@@ -108,7 +108,7 @@ export function createPrivateCiWorker({
           installationId: record.installationId,
           repositoryId: record.repositoryId,
           owner: binding.githubOwner,
-          repository: binding.githubRepository,
+          repository: binding.githubRepositoryName,
           sha: record.commitSha,
           deliveryId: record.deliveryId,
         };
@@ -206,7 +206,7 @@ export function createPrivateCiWorker({
           installationId: record.installationId,
           repositoryId: record.repositoryId,
           owner: binding.githubOwner,
-          repository: binding.githubRepository,
+      repository: binding.githubRepositoryName,
           sha: record.commitSha,
           deliveryId: record.deliveryId,
           checkRunId: check.checkRunId,

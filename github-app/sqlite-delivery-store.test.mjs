@@ -33,6 +33,65 @@ function rejectsCode(fn, code) {
   assert.throws(fn, (error) => error instanceof DeliveryStoreError && error.code === code);
 }
 
+const bindingInput = {
+  installationId: 81,
+  githubRepository: { id: 17, owner: 'cheaply-fr', name: 'pdfeditor-cheaply-fr', private: true, archived: false, fork: false },
+  installationRepositoryIds: [17, 18],
+  cheaplyGitRepository: { id: 31, owner: 'cheaply-fr', name: 'pdfeditor-cheaply-fr', private: true },
+  workflowId: 'ci.yml',
+  allowedPushRefs: ['refs/heads/main'],
+  allowedPullRequestBaseRefs: ['refs/heads/main'],
+  approvedBy: 'faresd',
+  verification: { githubRepositoryVerifiedAt: 990, cheaplyGitRepositoryVerifiedAt: 995, installationVerifiedAt: 998 },
+  now: 1000,
+};
+
+test('stores only fresh owner-approved private GitHub to private Gitea bindings', (t) => {
+  const { store } = fixture(t);
+  const saved = store.registerPrivateBinding(bindingInput);
+  assert.deepEqual(saved, {
+    githubRepositoryId: 17, installationId: 81,
+    githubOwner: 'cheaply-fr', githubRepositoryName: 'pdfeditor-cheaply-fr', private: true,
+    cheaplyGitRepositoryId: 31, cheaplyGitOwner: 'cheaply-fr', cheaplyGitRepositoryName: 'pdfeditor-cheaply-fr', cheaplyGitPrivate: true,
+    sourceDirection: 'github-to-cheaply-git', workflowId: 'ci.yml',
+    allowedPushRefs: ['refs/heads/main'], allowedPullRequestBaseRefs: ['refs/heads/main'],
+    enabled: true, approvedBy: 'faresd', updatedAt: 1000,
+  });
+  assert.deepEqual(store.getPrivateBinding(17), saved);
+});
+
+test('refuses public, unselected, stale, malformed, or ambiguous repository bindings', (t) => {
+  const { store } = fixture(t);
+  for (const invalid of [
+    { githubRepository: { ...bindingInput.githubRepository, private: false } },
+    { cheaplyGitRepository: { ...bindingInput.cheaplyGitRepository, private: false } },
+    { installationRepositoryIds: [18] },
+    { now: 100_000, verification: { githubRepositoryVerifiedAt: 1, cheaplyGitRepositoryVerifiedAt: 99_995, installationVerifiedAt: 99_998 } },
+    { allowedPushRefs: ['refs/heads/main', 'refs/heads/main'] },
+    { allowedPushRefs: [], allowedPullRequestBaseRefs: [] },
+  ]) {
+    rejectsCode(() => store.registerPrivateBinding({ ...bindingInput, ...invalid }), 'binding_not_private_or_approved');
+  }
+  store.registerPrivateBinding(bindingInput);
+  rejectsCode(() => store.registerPrivateBinding({
+    ...bindingInput,
+    githubRepository: { ...bindingInput.githubRepository, id: 18, name: 'second-repo' },
+  }), 'binding_conflict');
+});
+
+test('revokes a binding when its repository leaves the selected installation or the installation is suspended', (t) => {
+  const { store } = fixture(t);
+  store.registerPrivateBinding(bindingInput);
+  assert.deepEqual(store.reconcileInstallationSelection({ installationId: 81, repositoryIds: [18], now: 2000 }), [17]);
+  assert.equal(store.getPrivateBinding(17).enabled, false);
+
+  store.registerPrivateBinding({ ...bindingInput, now: 3000,
+    verification: { githubRepositoryVerifiedAt: 2990, cheaplyGitRepositoryVerifiedAt: 2995, installationVerifiedAt: 2998 },
+  });
+  assert.deepEqual(store.reconcileInstallationSelection({ installationId: 81, repositoryIds: [17, 18], suspended: true, now: 4000 }), [17]);
+  assert.equal(store.getPrivateBinding(17).enabled, false);
+});
+
 test('durably queues a delivery and returns the same record after reopening', (t) => {
   const { filename, store } = fixture(t);
   assert.deepEqual(store.acceptAndQueue(base, 1234), { status: 'queued' });

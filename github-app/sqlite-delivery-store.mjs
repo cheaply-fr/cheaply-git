@@ -6,6 +6,9 @@ const SHA = /^(?!0{40}$)[0-9a-f]{40}$/i;
 const REF = /^refs\/heads\/[A-Za-z0-9._/-]{1,240}$/;
 const DELIVERY_ID = /^[0-9a-f-]{16,80}$/i;
 const WORKER_ID = /^[a-zA-Z0-9._:-]{1,128}$/;
+const REPO_COMPONENT = /^[A-Za-z0-9_.-]{1,100}$/;
+const WORKFLOW = /^[A-Za-z0-9_.-]{1,120}\.ya?ml$/i;
+const ACTOR = /^[A-Za-z0-9-]{1,39}$/;
 const EVENTS = new Set(['push', 'pull_request']);
 
 export class DeliveryStoreError extends Error {
@@ -57,6 +60,40 @@ function publicRecord(row) {
   });
 }
 
+function publicBinding(row) {
+  if (!row) return null;
+  let pushRefs;
+  let pullRequestRefs;
+  try {
+    pushRefs = JSON.parse(row.allowed_push_refs);
+    pullRequestRefs = JSON.parse(row.allowed_pull_request_refs);
+  } catch { reject('binding_corrupt', 'Stored private repository binding is invalid.'); }
+  if (!Array.isArray(pushRefs) || !Array.isArray(pullRequestRefs)) reject('binding_corrupt', 'Stored private repository binding is invalid.');
+  return Object.freeze({
+    githubRepositoryId: row.github_repository_id,
+    installationId: row.installation_id,
+    githubOwner: row.github_owner,
+    githubRepositoryName: row.github_repository,
+    private: true,
+    cheaplyGitRepositoryId: row.cheaply_git_repository_id,
+    cheaplyGitOwner: row.cheaply_git_owner,
+    cheaplyGitRepositoryName: row.cheaply_git_repository,
+    cheaplyGitPrivate: true,
+    sourceDirection: row.source_direction,
+    workflowId: row.workflow_id,
+    allowedPushRefs: Object.freeze(pushRefs),
+    allowedPullRequestBaseRefs: Object.freeze(pullRequestRefs),
+    enabled: row.enabled === 1,
+    approvedBy: row.approved_by,
+    updatedAt: row.updated_at,
+  });
+}
+
+function validRefs(value) {
+  return Array.isArray(value) && value.length <= 100 && value.every((ref) => typeof ref === 'string' && REF.test(ref)) &&
+    new Set(value).size === value.length;
+}
+
 export function createSQLiteDeliveryStore(filename) {
   if (typeof filename !== 'string' || !filename || !isAbsolute(filename) || filename === ':memory:') {
     reject('invalid_database_path', 'The delivery database must use an absolute persistent file path.');
@@ -93,6 +130,22 @@ export function createSQLiteDeliveryStore(filename) {
       ) STRICT;
       CREATE INDEX IF NOT EXISTS github_ci_deliveries_queue
         ON github_ci_deliveries(status, created_at, delivery_id);
+      CREATE TABLE IF NOT EXISTS github_ci_bindings (
+        github_repository_id INTEGER PRIMARY KEY CHECK (github_repository_id > 0),
+        installation_id INTEGER NOT NULL CHECK (installation_id > 0),
+        github_owner TEXT NOT NULL,
+        github_repository TEXT NOT NULL,
+        cheaply_git_repository_id INTEGER NOT NULL UNIQUE CHECK (cheaply_git_repository_id > 0),
+        cheaply_git_owner TEXT NOT NULL,
+        cheaply_git_repository TEXT NOT NULL,
+        source_direction TEXT NOT NULL CHECK (source_direction = 'github-to-cheaply-git'),
+        workflow_id TEXT NOT NULL,
+        allowed_push_refs TEXT NOT NULL,
+        allowed_pull_request_refs TEXT NOT NULL,
+        enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+        approved_by TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      ) STRICT;
     `);
     const columns = new Set(db.prepare('PRAGMA table_info(github_ci_deliveries)').all().map((column) => column.name));
     if (!columns.has('check_run_id')) db.exec('ALTER TABLE github_ci_deliveries ADD COLUMN check_run_id INTEGER');
@@ -142,6 +195,34 @@ export function createSQLiteDeliveryStore(filename) {
     UPDATE github_ci_deliveries SET run_id = ?
     WHERE delivery_id = ? AND status = 'claimed' AND worker_id = ? AND dispatch_started_at IS NOT NULL AND (run_id IS NULL OR run_id = ?)
   `);
+  const bindingByGitHubId = db.prepare('SELECT * FROM github_ci_bindings WHERE github_repository_id = ?');
+  const upsertBinding = db.prepare(`
+    INSERT INTO github_ci_bindings (
+      github_repository_id, installation_id, github_owner, github_repository,
+      cheaply_git_repository_id, cheaply_git_owner, cheaply_git_repository,
+      source_direction, workflow_id, allowed_push_refs, allowed_pull_request_refs,
+      enabled, approved_by, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'github-to-cheaply-git', ?, ?, ?, 1, ?, ?)
+    ON CONFLICT(github_repository_id) DO UPDATE SET
+      installation_id = excluded.installation_id,
+      github_owner = excluded.github_owner,
+      github_repository = excluded.github_repository,
+      cheaply_git_repository_id = excluded.cheaply_git_repository_id,
+      cheaply_git_owner = excluded.cheaply_git_owner,
+      cheaply_git_repository = excluded.cheaply_git_repository,
+      source_direction = excluded.source_direction,
+      workflow_id = excluded.workflow_id,
+      allowed_push_refs = excluded.allowed_push_refs,
+      allowed_pull_request_refs = excluded.allowed_pull_request_refs,
+      enabled = 1,
+      approved_by = excluded.approved_by,
+      updated_at = excluded.updated_at
+  `);
+  const disableBinding = db.prepare(`
+    UPDATE github_ci_bindings SET enabled = 0, updated_at = ?
+    WHERE github_repository_id = ? AND installation_id = ? AND enabled = 1
+  `);
+  const listInstallationBindings = db.prepare('SELECT * FROM github_ci_bindings WHERE installation_id = ? ORDER BY github_repository_id');
 
   function transaction(work) {
     db.exec('BEGIN IMMEDIATE');
@@ -156,6 +237,60 @@ export function createSQLiteDeliveryStore(filename) {
   }
 
   return Object.freeze({
+    registerPrivateBinding(input) {
+      const { installationId, githubRepository, installationRepositoryIds, cheaplyGitRepository, workflowId,
+        allowedPushRefs, allowedPullRequestBaseRefs, approvedBy, verification, now = Date.now() } = input ?? {};
+      if (!Number.isSafeInteger(installationId) || installationId <= 0 ||
+          !githubRepository || !Number.isSafeInteger(githubRepository.id) || githubRepository.id <= 0 ||
+          githubRepository.private !== true || githubRepository.archived === true || githubRepository.fork === true ||
+          !REPO_COMPONENT.test(githubRepository.owner ?? '') || !REPO_COMPONENT.test(githubRepository.name ?? '') ||
+          !Array.isArray(installationRepositoryIds) || !installationRepositoryIds.includes(githubRepository.id) ||
+          installationRepositoryIds.some((id) => !Number.isSafeInteger(id) || id <= 0) ||
+          new Set(installationRepositoryIds).size !== installationRepositoryIds.length ||
+          !cheaplyGitRepository || !Number.isSafeInteger(cheaplyGitRepository.id) || cheaplyGitRepository.id <= 0 ||
+          cheaplyGitRepository.private !== true ||
+          !REPO_COMPONENT.test(cheaplyGitRepository.owner ?? '') || !REPO_COMPONENT.test(cheaplyGitRepository.name ?? '') ||
+          !WORKFLOW.test(workflowId ?? '') || !validRefs(allowedPushRefs) || !validRefs(allowedPullRequestBaseRefs) ||
+          (allowedPushRefs.length === 0 && allowedPullRequestBaseRefs.length === 0) ||
+          !ACTOR.test(approvedBy ?? '') || !Number.isSafeInteger(now) || now <= 0 ||
+          !verification || ['githubRepositoryVerifiedAt', 'cheaplyGitRepositoryVerifiedAt', 'installationVerifiedAt'].some((key) =>
+            !Number.isSafeInteger(verification[key]) || verification[key] > now || now - verification[key] > 60_000)) {
+        reject('binding_not_private_or_approved', 'The binding requires fresh selected private repositories and an explicit reviewer.');
+      }
+      try {
+        upsertBinding.run(
+          githubRepository.id, installationId, githubRepository.owner, githubRepository.name,
+          cheaplyGitRepository.id, cheaplyGitRepository.owner, cheaplyGitRepository.name,
+          workflowId, JSON.stringify(allowedPushRefs), JSON.stringify(allowedPullRequestBaseRefs), approvedBy, now,
+        );
+      } catch { reject('binding_conflict', 'The private repository binding conflicts with an existing mapping.'); }
+      return publicBinding(bindingByGitHubId.get(githubRepository.id));
+    },
+
+    getPrivateBinding(githubRepositoryId) {
+      if (!Number.isSafeInteger(githubRepositoryId) || githubRepositoryId <= 0) reject('invalid_repository_id', 'Repository ID is invalid.');
+      return publicBinding(bindingByGitHubId.get(githubRepositoryId));
+    },
+
+    reconcileInstallationSelection({ installationId, repositoryIds, suspended = false, now = Date.now() }) {
+      if (!Number.isSafeInteger(installationId) || installationId <= 0 || !Array.isArray(repositoryIds) ||
+          repositoryIds.some((id) => !Number.isSafeInteger(id) || id <= 0) || new Set(repositoryIds).size !== repositoryIds.length ||
+          typeof suspended !== 'boolean' || !Number.isSafeInteger(now) || now <= 0) {
+        reject('installation_selection_invalid', 'Fresh installation selection is invalid.');
+      }
+      const selected = new Set(repositoryIds);
+      return transaction(() => {
+        const revoked = [];
+        for (const row of listInstallationBindings.all(installationId)) {
+          if (suspended || !selected.has(row.github_repository_id)) {
+            disableBinding.run(now, row.github_repository_id, installationId);
+            if (row.enabled === 1) revoked.push(row.github_repository_id);
+          }
+        }
+        return Object.freeze(revoked);
+      });
+    },
+
     acceptAndQueue(record, now = Date.now()) {
       validateRecord(record);
       if (!Number.isSafeInteger(now) || now < 0) reject('invalid_clock', 'Queue timestamp is invalid.');

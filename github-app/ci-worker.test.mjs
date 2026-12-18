@@ -15,8 +15,8 @@ const record = {
 };
 const binding = {
   enabled: true, private: true, sourceDirection: 'github-to-cheaply-git',
-  installationId: 81, githubRepositoryId: 17, githubOwner: 'cheaply-fr', githubRepository: 'pdfeditor-cheaply-fr',
-  cheaplyGitRepositoryId: 31, cheaplyGitOwner: 'cheaply-fr', cheaplyGitRepository: 'pdfeditor-cheaply-fr',
+  installationId: 81, githubRepositoryId: 17, githubOwner: 'cheaply-fr', githubRepositoryName: 'pdfeditor-cheaply-fr',
+  cheaplyGitRepositoryId: 31, cheaplyGitOwner: 'cheaply-fr', cheaplyGitRepositoryName: 'pdfeditor-cheaply-fr',
   workflowId: 'ci.yml',
 };
 const source = { repositoryId: 17, cheaplyGitRepositoryId: 31, commitSha: sha, ref: `refs/heads/ci/github/17/${deliveryId}`, status: 'imported' };
