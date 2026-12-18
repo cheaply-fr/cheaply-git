@@ -7,7 +7,7 @@ Cheaply Git is a self-hosted software delivery platform built on Gitea. Its goal
 
 This repository contains the public deployment baseline and product roadmap. The production pilot runs on a Dell R730. See [the architecture](docs/architecture.md) for what the baseline provides and [the roadmap](ROADMAP.md) for the remaining work.
 
-For the generic GitHub App prototype that routes CI for **selected private repositories only** to Cheaply Git, see the [App design and per-repository setup](docs/github-app-ci.md) and [current private-repository inventory](docs/github-app-rollout-inventory.md). The prototype rejects public repositories and revokes bindings when an installation is suspended, deleted, or no longer selects a repository. It is not registered or deployed, so no repository has been installed or switched.
+For the generic GitHub App prototype that routes CI for **selected private repositories only** to Cheaply Git, see the [App design and per-repository setup](docs/github-app-ci.md), [receiver host contract](docs/github-app-host-deployment.md), and [current private-repository inventory](docs/github-app-rollout-inventory.md). The prototype rejects public repositories and revokes bindings when an installation is suspended, deleted, or no longer selects a repository. It is not registered or deployed, so no repository has been installed or switched.
 
 ## Run the reference Git service
 
