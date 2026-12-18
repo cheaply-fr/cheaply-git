@@ -55,6 +55,10 @@ export function createGitHubWebhookServer({ webhookSecret, processDelivery, maxB
   }
 
   const server = createServer(async (request, response) => {
+    if (request.method === 'GET' && request.url === '/healthz') {
+      sendJson(response, 200, { status: 'ok' });
+      return;
+    }
     if (request.method !== 'POST' || request.url !== ROUTE) {
       sendJson(response, request.method === 'POST' ? 404 : 405, { error: 'not_found' });
       return;
