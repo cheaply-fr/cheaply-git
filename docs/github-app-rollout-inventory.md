@@ -4,7 +4,7 @@
 
 ## Organization and private-repository scope
 
-The authenticated account's active GitHub organization memberships report role `admin` for seven organizations. Read-only private-repository inventory found 16 private repositories in `cheaply-fr`, 8 in `chrecycle`, and 4 owned by `faresd`. The other five admin-role organizations (`zen-catacomb`, `prismicio-websites`, `altirno-fdr`, `AODocsApiDocs`, and `DACASH-IO`) currently returned no private repositories. The complete visible total is 28. An admin membership does not prove legal ownership of an Enterprise or access to repositories owned by another GitHub account; this inventory does not establish coverage of every enterprise the user owns.
+The authenticated account's active GitHub organization memberships report role `admin` for seven organizations. Read-only private-repository inventory found 16 private repositories in `cheaply-fr`, 8 in `chrecycle`, and 4 owned by `faresd`. A recursive default-branch tree read confirmed 25 have `.github/workflows` content and only PDF Editor and PixelForge have `.gitea/workflows` content. The other five admin-role organizations (`zen-catacomb`, `prismicio-websites`, `altirno-fdr`, `AODocsApiDocs`, and `DACASH-IO`) currently returned no private repositories. The complete visible total is 28. An admin membership does not prove legal ownership of an Enterprise or access to repositories owned by another GitHub account; this inventory does not establish coverage of every enterprise the user owns.
 
 ## Eligibility rule
 
@@ -47,7 +47,7 @@ The requested rollout scope is **private repositories only**. Never select publi
 
 ## Existing Cheaply Git workflow signal
 
-The GitHub default-branch source currently contains `.gitea/workflows/ci.yml` for private PDF Editor and PixelForge only. This does not prove a current Gitea binding, mirror parity, green protected run, or production-ready publisher. Confirm repo IDs, ref parity, workflow run evidence, artifact readback, runner profile, stage, restore and live acceptance separately before changing required checks.
+As of the same 2026-12-18 13:49 UTC read, GitHub default-branch trees contain `.gitea/workflows` content for private PDF Editor and PixelForge only. This does not prove a current Gitea binding, mirror parity, green protected run, or production-ready publisher. Confirm repo IDs, ref parity, workflow run evidence, artifact readback, runner profile, stage, restore and live acceptance separately before changing required checks.
 
 ## Not included
 
