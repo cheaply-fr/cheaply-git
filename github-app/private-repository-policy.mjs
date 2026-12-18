@@ -1,5 +1,5 @@
 const PRIVATE_SELECTION = 'selected';
-const SHA_PATTERN = /^[0-9a-f]{40}$/i;
+const SHA_PATTERN = /^(?!0{40}$)[0-9a-f]{40}$/i;
 
 export class PrivateRepositoryPolicyError extends Error {
   constructor(code, message) {

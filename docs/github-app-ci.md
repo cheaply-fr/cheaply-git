@@ -2,7 +2,7 @@
 
 **Status:** design and installation contract. The GitHub App registration, webhook service, installation records, and migration for the inventory below are not yet implemented. Installing the App or disabling GitHub Actions is not implied by this document.
 
-**Private-repository/webhook primitives:** `github-app/private-repository-policy.mjs` contains a tested fail-closed eligibility gate for selected private repositories and exact repo-bound push/PR deliveries. `github-app/webhook-auth.mjs` verifies the raw-body HMAC-SHA256 signature and validates event/delivery headers before JSON parsing. The combined Node tests currently pass 11 cases. These are policy/authentication primitives, not an HTTP webhook receiver, durable delivery store, installation synchronizer, CI bridge, or installable App; those components still need implementation and deployment.
+**Private-repository/webhook primitives:** `github-app/private-repository-policy.mjs` contains a tested fail-closed eligibility gate for selected private repositories and exact repo-bound push/PR deliveries. `github-app/webhook-auth.mjs` verifies the raw-body HMAC-SHA256 signature and validates event/delivery headers before JSON parsing. `github-app/source-delivery.mjs` ties those checks to fresh, paginated installation/repository readers, an exact owner-approved binding, same-repository PR SHA selection, and a required atomic durable `acceptAndQueue` adapter. The combined fixture suite currently passes 18 cases. The trusted HTTP receiver, production GitHub API adapter, durable delivery store, installation synchronizer, source bridge, native dispatch/required Check Run service, and installable App remain unimplemented.
 
 ## Product boundary
 
@@ -46,7 +46,7 @@ Each private repository gets a short `README.md` section linking to this shared 
 8. **Switch required checks for this repo:** add the Cheaply Git App's named check to the existing protected branch rule, wait for a clean required run, and only then disable or remove the redundant costly GitHub Actions jobs through a reviewed change. Preserve GitHub-only security, compliance, or administrative workflows when needed. Never disable branch protection or allow a paid hosted fallback as a workaround.
 9. **Record and recover:** write the source SHA, mirror freshness, workflow/run/attempt, runner profile, artifact digest, publisher target, deployed revision, and rollback receipt in the project's `README.md` and Maintain. Document how to pause App dispatch and restore the prior GitHub workflow without overwriting refs.
 
-The repository currently exercises these guards with `node --test github-app/*.test.mjs`. The eventual HTTP receiver must verify the untouched body HMAC before parsing, then call the private-repository policy only after fetching fresh authenticated GitHub installation/repository metadata. Webhook payload visibility and selection fields alone are not sufficient authority.
+The repository currently exercises these guards with `node --test github-app/*.test.mjs`. The source-delivery adapter deliberately requires fresh installation/repository readers, a fully paginated installation list, the owner-approved repo binding, and a durable atomic queue adapter; fixture tests prove that public visibility, `all` selection, incomplete pagination, forks, stale bindings, delete pushes and invalid SHAs never enqueue work. Production API and queue implementations are still required. Webhook payload visibility and selection fields alone are not sufficient authority.
 
 ## Check and run identity
 
