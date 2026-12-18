@@ -1,6 +1,10 @@
 # GitHub App rollout inventory (private repositories only)
 
-**Observed:** 2026-12-18, using the currently authenticated GitHub account. This is a point-in-time account-visible inventory, not an enterprise ownership audit, billing report, or proof of recent workflow activity. Verify each row again before installation. The generic App is not yet registered or installed.
+**Observed:** 2026-12-18 13:20 UTC, using authenticated GitHub account `faresd` (user ID 1819120). This is a point-in-time account-visible inventory, not an enterprise ownership audit, billing report, or proof of recent workflow activity. Verify each row again before installation. The generic App is not yet registered or installed.
+
+## Organization and private-repository scope
+
+The authenticated account's active GitHub organization memberships report role `admin` for seven organizations. Read-only private-repository inventory found 16 private repositories in `cheaply-fr`, 8 in `chrecycle`, and 4 owned by `faresd`. The other five admin-role organizations (`zen-catacomb`, `prismicio-websites`, `altirno-fdr`, `AODocsApiDocs`, and `DACASH-IO`) currently returned no private repositories. The complete visible total is 28. An admin membership does not prove legal ownership of an Enterprise or access to repositories owned by another GitHub account; this inventory does not establish coverage of every enterprise the user owns.
 
 ## Eligibility rule
 
@@ -37,7 +41,7 @@ The requested rollout scope is **private repositories only**. Never select publi
 | `faresd/snooze-troubleshooting-to-delete` | Yes |
 | `faresd/fdr-prismic-homework-testing` | No |
 | `faresd/Segment-to-discourse` | No |
-| `faresd/test-repo` | No (no default branch observed) |
+| `faresd/test-repo` | No |
 
 **Summary:** 28 private repositories visible; 25 have a `.github/workflows` directory; three do not. Directory presence is only a workflow-file inventory signal. It does not show whether workflows are active, recently executed, self-hosted, or generating a charge. Repositories without a workflow directory remain in the private-only eligibility inventory but are not CI cutover candidates until their owner defines a workflow and acceptance criteria.
 
