@@ -130,6 +130,57 @@ test('rejects all-repository, over-permissioned or long-lived metadata token res
     error instanceof GitHubApiReadError && error.code === 'metadata_token_expiry_invalid');
 });
 
+test('creates a short-lived contents-read token restricted to exactly one selected private repo', async () => {
+  const calls = [];
+  const readers = makeReaders(async (url, options) => {
+    calls.push({ url: new URL(url), options });
+    return response({
+      token: 'ghs_exact_repository_contents_read_token',
+      expires_at: new Date(now + 60 * 60_000).toISOString(),
+      repository_selection: 'selected',
+      permissions: { contents: 'read', metadata: 'read' },
+      repositories: [{ id: 441, private: true }],
+    });
+  });
+  const result = await readers.createContentsReadToken(installationId, 441);
+  assert.deepEqual(result, {
+    token: 'ghs_exact_repository_contents_read_token',
+    expiresAt: new Date(now + 60 * 60_000).toISOString(),
+    repositoryId: 441,
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url.pathname, `/app/installations/${installationId}/access_tokens`);
+  assert.deepEqual(JSON.parse(calls[0].options.body), {
+    repository_ids: [441],
+    permissions: { contents: 'read' },
+  });
+});
+
+test('rejects overbroad, mismatched, missing-repository and expired source tokens', async () => {
+  const cases = [
+    [{ repository_selection: 'all' }, 'contents_token_scope_invalid'],
+    [{ permissions: { contents: 'write', metadata: 'read' } }, 'contents_token_scope_invalid'],
+    [{ permissions: { contents: 'read', metadata: 'read', checks: 'write' } }, 'contents_token_scope_invalid'],
+    [{ repositories: [{ id: 442 }] }, 'contents_token_scope_invalid'],
+    [{ repositories: [{ id: 441 }, { id: 442 }] }, 'contents_token_scope_invalid'],
+    [{ expires_at: new Date(now + 10_000).toISOString() }, 'installation_token_expiry_invalid'],
+  ];
+  for (const [changes, code] of cases) {
+    const readers = makeReaders(async () => response({
+      token: 'ghs_exact_repository_contents_read_token',
+      expires_at: new Date(now + 60 * 60_000).toISOString(),
+      repository_selection: 'selected',
+      permissions: { contents: 'read', metadata: 'read' },
+      repositories: [{ id: 441 }],
+      ...changes,
+    }));
+    await assert.rejects(readers.createContentsReadToken(installationId, 441), (error) => error.code === code);
+  }
+  const readers = makeReaders(async () => response({}));
+  await assert.rejects(readers.createContentsReadToken(0, 441), (error) => error.code === 'installation_id_invalid');
+  await assert.rejects(readers.createContentsReadToken(installationId, 0), (error) => error.code === 'repository_id_invalid');
+});
+
 test('fails closed on an installation that is all-repository, suspended, mismatched, or unavailable', async () => {
   const cases = [
     [{ repository_selection: 'all' }, 'installation_selection_invalid'],

@@ -22,6 +22,28 @@ function positiveId(value) {
   return Number.isSafeInteger(value) && value > 0;
 }
 
+function installationTokenExpiry(value, now, errorCode = 'installation_token_expiry_invalid') {
+  const expiresAt = Date.parse(value);
+  if (!Number.isFinite(expiresAt) || !Number.isSafeInteger(now) ||
+      expiresAt <= now + 30_000 || expiresAt > now + 90 * 60_000) {
+    fail(errorCode);
+  }
+  return expiresAt;
+}
+
+function validateContentsReadToken(response, repositoryId, now) {
+  if (typeof response.token !== 'string' || response.token.length < 20 ||
+      response.repository_selection !== 'selected' || !response.permissions ||
+      response.permissions.contents !== 'read' || response.permissions.metadata !== 'read' ||
+      Object.entries(response.permissions).some(([name, permission]) =>
+        !['contents', 'metadata'].includes(name) || permission !== 'read') ||
+      !Array.isArray(response.repositories) || response.repositories.length !== 1 ||
+      response.repositories[0]?.id !== repositoryId) {
+    fail('contents_token_scope_invalid');
+  }
+  return Object.freeze({ token: response.token, expiresAt: new Date(installationTokenExpiry(response.expires_at, now)).toISOString(), repositoryId });
+}
+
 function base64url(value) {
   return Buffer.from(value).toString('base64url');
 }
@@ -150,11 +172,8 @@ export function createGitHubInstallationReaders({
         Object.entries(response.permissions).some(([name, permission]) => name !== 'metadata' || permission !== 'read')) {
       fail('metadata_token_scope_invalid');
     }
-    const expiresAt = Date.parse(response.expires_at);
     const currentTime = now();
-    if (!Number.isSafeInteger(currentTime) || expiresAt <= currentTime + 30_000 || expiresAt > currentTime + 90 * 60_000) {
-      fail('metadata_token_expiry_invalid');
-    }
+    installationTokenExpiry(response.expires_at, currentTime, 'metadata_token_expiry_invalid');
     return response.token;
   }
 
@@ -209,6 +228,19 @@ export function createGitHubInstallationReaders({
         if (result.repositories.length === 0) fail('installation_repository_page_incomplete');
       }
       fail('installation_repository_page_limit');
+    },
+
+    async createContentsReadToken(installationId, repositoryId) {
+      if (!positiveId(installationId)) fail('installation_id_invalid');
+      if (!positiveId(repositoryId)) fail('repository_id_invalid');
+      const currentTime = now();
+      if (!Number.isSafeInteger(currentTime) || currentTime <= 0) fail('github_clock_invalid');
+      const response = await request(`/app/installations/${installationId}/access_tokens`, {
+        jwt: jwt(),
+        method: 'POST',
+        body: { repository_ids: [repositoryId], permissions: { contents: 'read' } },
+      });
+      return validateContentsReadToken(response, repositoryId, currentTime);
     },
   });
 }
