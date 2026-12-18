@@ -6,7 +6,7 @@
 
 GitHub remains the code host and the place for pull requests, reviews, and protected branches. One generic Cheaply Git GitHub App connects a selected private GitHub repository to its private Cheaply Git repository. The App moves CI checks and artifact production to Cheaply Git; it does not replace GitHub repository hosting, pull-request review, identity, or branch protection. Release publishing stays in a separate trusted publisher with provider credentials that CI runners cannot read.
 
-The same App serves any supported private repository. Repository-specific settings are data in Cheaply Git, not separate App code or per-project Apps. Public repositories are outside the installation scope. The service must verify `repository.private === true` from a fresh authenticated GitHub read before accepting an installation or processing a delivery; reject public repositories and stop scheduling if a repository becomes public.
+The same App serves any supported private repository. Repository-specific settings are data in Cheaply Git, not separate App code or per-project Apps. Installation access must be configured as selected repositories and include only owner-approved private repositories. GitHub documents that an App requesting repository permissions still has at least read-only access to public repositories; therefore “private-only” means the App is installed only on selected private repositories and the service never binds, mirrors, schedules, or stores CI artifacts for public repositories. The service must verify `repository.private === true` from a fresh authenticated GitHub read before accepting a binding or processing a delivery; reject public repositories and stop scheduling if a repository becomes public.
 
 ## Components and trust boundaries
 
@@ -60,6 +60,7 @@ The account-level inventory on 2026-12-18 found 28 private repositories visible 
 
 ## References
 
+- [Installing a GitHub App](https://docs.github.com/en/apps/using-github-apps/installing-a-github-app-from-a-third-party)
 - [Building CI checks with a GitHub App](https://docs.github.com/en/enterprise-cloud@latest/apps/creating-github-apps/writing-code-for-a-github-app/building-ci-checks-with-a-github-app)
 - [GitHub webhook events and payloads](https://docs.github.com/en/webhooks/webhook-events-and-payloads)
 - [Choosing permissions for a GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app)
