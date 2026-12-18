@@ -61,6 +61,7 @@ test('creates an in-progress Check Run for one selected private repo and an exac
   const requests = [];
   const { writer, mints } = createWriter(async (url, options) => {
     requests.push({ url: new URL(url), options });
+    if (new URL(url).pathname.includes('/commits/')) return apiResponse({ total_count: 0, check_runs: [] });
     return apiResponse(checkRun());
   });
   const result = await writer.start(identity());
@@ -69,16 +70,49 @@ test('creates an in-progress Check Run for one selected private repo and an exac
     id: installationId,
     scope: { repositoryIds: [repositoryId], permissions: { checks: 'write', metadata: 'read' } },
   }]);
-  assert.equal(requests.length, 1);
-  assert.equal(requests[0].url.pathname, `/repos/${owner}/${repository}/check-runs`);
-  assert.equal(requests[0].options.method, 'POST');
-  assert.equal(requests[0].options.headers.authorization, `Bearer ${tokenSecret}`);
-  const body = JSON.parse(requests[0].options.body);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].url.pathname, `/repos/${owner}/${repository}/commits/${sha}/check-runs`);
+  assert.equal(requests[0].url.searchParams.get('check_name'), 'Cheaply Git CI');
+  assert.equal(requests[0].url.searchParams.get('app_id'), '7654');
+  assert.equal(requests[0].options.method, 'GET');
+  assert.equal(requests[1].url.pathname, `/repos/${owner}/${repository}/check-runs`);
+  assert.equal(requests[1].options.method, 'POST');
+  assert.equal(requests[1].options.headers.authorization, `Bearer ${tokenSecret}`);
+  const body = JSON.parse(requests[1].options.body);
   assert.deepEqual(body, {
     name: 'Cheaply Git CI', head_sha: sha, status: 'in_progress',
     started_at: new Date(now).toISOString(), external_id: deliveryId,
   });
   assert.equal(JSON.stringify(result).includes(tokenSecret), false);
+});
+
+test('reuses the one exact in-progress Check Run after a response-loss retry', async () => {
+  let posts = 0;
+  const { writer } = createWriter(async (url, options) => {
+    if (new URL(url).pathname.includes('/commits/')) return apiResponse({ total_count: 1, check_runs: [checkRun()] });
+    posts += 1;
+    return apiResponse(checkRun());
+  });
+  const result = await writer.start(identity());
+  assert.equal(result.checkRunId, checkRunId);
+  assert.equal(posts, 0);
+});
+
+test('refuses ambiguous or terminal matching checks rather than creating another', async () => {
+  for (const list of [
+    { total_count: 2, check_runs: [checkRun(), checkRun({ id: 902 })] },
+    { total_count: 1, check_runs: [checkRun({ status: 'completed', conclusion: 'failure' })] },
+    { total_count: 101, check_runs: [] },
+  ]) {
+    let posts = 0;
+    const { writer } = createWriter(async (url, options) => {
+      if (new URL(url).pathname.includes('/commits/')) return apiResponse(list);
+      posts += 1;
+      return apiResponse(checkRun());
+    });
+    await assert.rejects(writer.start(identity()), GitHubCheckRunError);
+    assert.equal(posts, 0);
+  }
 });
 
 test('rejects broad, public, expired or over-permissioned check tokens before API writes', async () => {

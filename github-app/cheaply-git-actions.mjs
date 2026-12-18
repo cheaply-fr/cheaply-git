@@ -1,6 +1,8 @@
 const MAX_RESPONSE_BYTES = 256 * 1024;
 const MAX_INPUTS = 20;
 const MAX_INPUT_BYTES = 16 * 1024;
+const MAX_RUN_SCAN = 500;
+const RUN_PAGE_SIZE = 50;
 const FULL_SHA = /^(?!0{40}$)[0-9a-f]{40}$/i;
 const REF = /^refs\/heads\/[A-Za-z0-9._/-]{1,240}$/;
 const OWNER_OR_REPO = /^[A-Za-z0-9_.-]{1,100}$/;
@@ -192,6 +194,74 @@ export function createCheaplyGitActionsClient({
           `/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/actions/runs/`,
         ),
       });
+    },
+
+    async findWorkflowRuns(expected) {
+      if (!expected || expected.repositoryId !== repo.id || !WORKFLOW.test(expected.workflowId ?? '') ||
+          !FULL_SHA.test(expected.expectedCommitSha ?? '') || !REF.test(expected.ref ?? '') ||
+          !Number.isSafeInteger(expected.notBefore) || expected.notBefore < 0) {
+        fail('workflow_run_expectation_invalid');
+      }
+      const branch = expected.ref.slice('refs/heads/'.length);
+      const matches = [];
+      let totalCount = null;
+      for (let page = 1; page <= MAX_RUN_SCAN / RUN_PAGE_SIZE; page += 1) {
+        const query = new URLSearchParams({
+          event: 'workflow_dispatch',
+          branch,
+          head_sha: expected.expectedCommitSha.toLowerCase(),
+          page: String(page),
+          limit: String(RUN_PAGE_SIZE),
+        });
+        const result = await request(
+          `${repoPath}/actions/workflows/${encodeURIComponent(expected.workflowId)}/runs?${query}`,
+        );
+        if (!Number.isSafeInteger(result.total_count) || result.total_count < 0 ||
+            result.total_count > MAX_RUN_SCAN || !Array.isArray(result.workflow_runs)) {
+          fail('workflow_run_list_invalid');
+        }
+        if (totalCount === null) totalCount = result.total_count;
+        if (result.total_count !== totalCount || result.workflow_runs.length > RUN_PAGE_SIZE) {
+          fail('workflow_run_list_changed');
+        }
+        for (const run of result.workflow_runs) {
+          if (!run || !validRepoId(run.id) || !validRepoId(run.repository_id) ||
+              typeof run.created_at !== 'string' || !Number.isFinite(Date.parse(run.created_at)) ||
+              !FULL_SHA.test(run.head_sha ?? '') || typeof run.head_branch !== 'string' ||
+              typeof run.path !== 'string' || typeof run.event !== 'string' ||
+              typeof run.html_url !== 'string') {
+            fail('workflow_run_list_invalid');
+          }
+          const createdAt = Date.parse(run.created_at);
+          if (run.repository_id !== repo.id || run.path !== `.gitea/workflows/${expected.workflowId}` ||
+              run.event !== 'workflow_dispatch' || run.head_branch !== branch ||
+              run.head_sha.toLowerCase() !== expected.expectedCommitSha.toLowerCase() ||
+              createdAt < expected.notBefore) continue;
+          const state = run.status;
+          if (!['requested', 'pending', 'queued', 'in_progress', 'success', 'failure', 'cancelled', 'skipped'].includes(state)) {
+            fail('workflow_run_status_invalid');
+          }
+          matches.push(Object.freeze({
+            repositoryId: repo.id,
+            workflowId: expected.workflowId,
+            runId: run.id,
+            commitSha: run.head_sha.toLowerCase(),
+            ref: expected.ref,
+            status: state,
+            conclusion: run.conclusion ?? null,
+            attempt: Number.isSafeInteger(run.run_attempt) && run.run_attempt > 0 ? run.run_attempt : null,
+            createdAt,
+            runUrl: validateSameOriginUrl(
+              run.html_url,
+              base,
+              `/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/actions/runs/`,
+            ),
+          }));
+        }
+        const readCount = Math.min(page * RUN_PAGE_SIZE, totalCount);
+        if (readCount >= totalCount || result.workflow_runs.length === 0) break;
+      }
+      return Object.freeze(matches);
     },
   });
 }

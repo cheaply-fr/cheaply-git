@@ -50,6 +50,8 @@ function publicRecord(row) {
     claimCount: row.claim_count,
     workerId: row.worker_id,
     leaseExpiresAt: row.lease_expires_at,
+    checkRunId: row.check_run_id ?? null,
+    dispatchStartedAt: row.dispatch_started_at ?? null,
     runId: row.run_id,
     lastErrorCode: row.last_error_code,
   });
@@ -82,6 +84,8 @@ export function createSQLiteDeliveryStore(filename) {
         claim_count INTEGER NOT NULL DEFAULT 0 CHECK (claim_count >= 0),
         worker_id TEXT,
         lease_expires_at INTEGER,
+        check_run_id INTEGER,
+        dispatch_started_at INTEGER,
         run_id TEXT,
         last_error_code TEXT,
         CHECK ((status = 'claimed' AND worker_id IS NOT NULL AND lease_expires_at IS NOT NULL) OR
@@ -90,6 +94,9 @@ export function createSQLiteDeliveryStore(filename) {
       CREATE INDEX IF NOT EXISTS github_ci_deliveries_queue
         ON github_ci_deliveries(status, created_at, delivery_id);
     `);
+    const columns = new Set(db.prepare('PRAGMA table_info(github_ci_deliveries)').all().map((column) => column.name));
+    if (!columns.has('check_run_id')) db.exec('ALTER TABLE github_ci_deliveries ADD COLUMN check_run_id INTEGER');
+    if (!columns.has('dispatch_started_at')) db.exec('ALTER TABLE github_ci_deliveries ADD COLUMN dispatch_started_at INTEGER');
   } catch (error) {
     db.close();
     throw error;
@@ -115,13 +122,25 @@ export function createSQLiteDeliveryStore(filename) {
   `);
   const finish = db.prepare(`
     UPDATE github_ci_deliveries
-    SET status = ?, worker_id = NULL, lease_expires_at = NULL, run_id = ?, last_error_code = ?
+    SET status = ?, worker_id = NULL, lease_expires_at = NULL, run_id = COALESCE(?, run_id), last_error_code = ?
     WHERE delivery_id = ? AND status = 'claimed' AND worker_id = ?
   `);
   const release = db.prepare(`
     UPDATE github_ci_deliveries
     SET status = 'queued', worker_id = NULL, lease_expires_at = NULL, last_error_code = ?
     WHERE delivery_id = ? AND status = 'claimed' AND worker_id = ?
+  `);
+  const setCheckRun = db.prepare(`
+    UPDATE github_ci_deliveries SET check_run_id = ?
+    WHERE delivery_id = ? AND status = 'claimed' AND worker_id = ? AND (check_run_id IS NULL OR check_run_id = ?)
+  `);
+  const beginDispatchOnce = db.prepare(`
+    UPDATE github_ci_deliveries SET dispatch_started_at = ?
+    WHERE delivery_id = ? AND status = 'claimed' AND worker_id = ? AND check_run_id IS NOT NULL AND dispatch_started_at IS NULL
+  `);
+  const setRunId = db.prepare(`
+    UPDATE github_ci_deliveries SET run_id = ?
+    WHERE delivery_id = ? AND status = 'claimed' AND worker_id = ? AND dispatch_started_at IS NOT NULL AND (run_id IS NULL OR run_id = ?)
   `);
 
   function transaction(work) {
@@ -184,6 +203,64 @@ export function createSQLiteDeliveryStore(filename) {
       const result = finish.run(status, runId, errorCode, deliveryId, workerId);
       if (result.changes !== 1) reject('claim_mismatch', 'Only the current claim owner can finish this delivery.');
       return publicRecord(byId.get(deliveryId));
+    },
+
+    recordCheckRun(deliveryId, workerId, checkRunId) {
+      if (!DELIVERY_ID.test(deliveryId ?? '') || !WORKER_ID.test(workerId ?? '') ||
+          !Number.isSafeInteger(checkRunId) || checkRunId <= 0) {
+        reject('invalid_check_run', 'The GitHub Check Run identity is invalid.');
+      }
+      return transaction(() => {
+        const row = byId.get(deliveryId);
+        if (!row || row.status !== 'claimed' || row.worker_id !== workerId) {
+          reject('claim_mismatch', 'Only the current claim owner can record a Check Run.');
+        }
+        if (row.check_run_id !== null && row.check_run_id !== checkRunId) {
+          reject('check_run_conflict', 'A different Check Run is already bound to this delivery.');
+        }
+        setCheckRun.run(checkRunId, deliveryId, workerId, checkRunId);
+        return publicRecord(byId.get(deliveryId));
+      });
+    },
+
+    beginDispatch(deliveryId, workerId, now = Date.now()) {
+      if (!DELIVERY_ID.test(deliveryId ?? '') || !WORKER_ID.test(workerId ?? '') ||
+          !Number.isSafeInteger(now) || now < 0) {
+        reject('invalid_dispatch_intent', 'The Gitea dispatch intent is invalid.');
+      }
+      return transaction(() => {
+        const row = byId.get(deliveryId);
+        if (!row || row.status !== 'claimed' || row.worker_id !== workerId) {
+          reject('claim_mismatch', 'Only the current claim owner can begin a dispatch.');
+        }
+        if (row.check_run_id === null) reject('check_run_required', 'A GitHub Check Run must be persisted before Gitea dispatch.');
+        if (row.dispatch_started_at !== null) {
+          return Object.freeze({ started: false, record: publicRecord(row) });
+        }
+        const result = beginDispatchOnce.run(now, deliveryId, workerId);
+        if (result.changes !== 1) reject('dispatch_intent_conflict', 'The dispatch intent could not be atomically recorded.');
+        return Object.freeze({ started: true, record: publicRecord(byId.get(deliveryId)) });
+      });
+    },
+
+    recordRunId(deliveryId, workerId, runId) {
+      if (!DELIVERY_ID.test(deliveryId ?? '') || !WORKER_ID.test(workerId ?? '') ||
+          !Number.isSafeInteger(runId) || runId <= 0) {
+        reject('invalid_run_id', 'The native workflow run identity is invalid.');
+      }
+      return transaction(() => {
+        const row = byId.get(deliveryId);
+        if (!row || row.status !== 'claimed' || row.worker_id !== workerId) {
+          reject('claim_mismatch', 'Only the current claim owner can record a workflow run.');
+        }
+        if (row.dispatch_started_at === null) reject('dispatch_not_started', 'The durable dispatch intent is missing.');
+        if (row.run_id !== null && row.run_id !== String(runId)) {
+          reject('run_id_conflict', 'A different workflow run is already bound to this delivery.');
+        }
+        const result = setRunId.run(String(runId), deliveryId, workerId, String(runId));
+        if (result.changes !== 1) reject('run_id_conflict', 'The workflow run could not be durably bound.');
+        return publicRecord(byId.get(deliveryId));
+      });
     },
 
     release(deliveryId, workerId, errorCode) {

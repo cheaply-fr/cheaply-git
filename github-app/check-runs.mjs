@@ -92,7 +92,7 @@ export function createGitHubCheckRunWriter({
   }
 
   async function request(path, { token, method = 'GET', body }) {
-    if (!/^\/repos\/[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}\/check-runs(?:\/[1-9][0-9]*)?$/.test(path)) {
+    if (!/^\/repos\/[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}\/(?:check-runs(?:\/[1-9][0-9]*)?|commits\/[0-9a-f]{40}\/check-runs)(?:\?[^#]*)?$/.test(path)) {
       fail('check_api_path_invalid');
     }
     const url = new URL(path, base);
@@ -132,11 +132,30 @@ export function createGitHubCheckRunWriter({
     return `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}/check-runs${checkRunId ? `/${checkRunId}` : ''}`;
   }
 
+  function checkListPath(owner, repository, sha) {
+    const query = new URLSearchParams({ check_name: checkName, app_id: String(appId), per_page: '100' });
+    return `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}/commits/${sha.toLowerCase()}/check-runs?${query}`;
+  }
+
   return Object.freeze({
     async start({ installationId, repositoryId, owner, repository, sha, deliveryId }) {
       const identity = { installationId, repositoryId, owner, repository, sha, deliveryId };
       validRepository(identity);
       const token = await tokenFor(identity);
+      const existing = await request(checkListPath(owner, repository, sha), { token });
+      if (!Number.isSafeInteger(existing.total_count) || existing.total_count < 0 ||
+          existing.total_count > 100 || !Array.isArray(existing.check_runs) ||
+          existing.check_runs.length !== existing.total_count) {
+        fail('check_run_list_incomplete');
+      }
+      const matching = existing.check_runs.filter((run) =>
+        run?.head_sha?.toLowerCase() === sha.toLowerCase() && run.external_id === deliveryId &&
+        run.name === checkName && run.app?.id === appId);
+      if (matching.length > 1) fail('check_run_ambiguous');
+      if (matching.length === 1) {
+        validCheckRun(matching[0], { sha, deliveryId, checkName, appId, status: 'in_progress' });
+        return Object.freeze({ checkRunId: matching[0].id, repositoryId, installationId, sha: sha.toLowerCase(), deliveryId, checkName });
+      }
       const startedAt = now();
       const result = await request(apiPath(owner, repository), {
         token,

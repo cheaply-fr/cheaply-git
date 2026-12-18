@@ -86,7 +86,7 @@ test('imports only the exact current private push commit to a separate create-on
   const f = fixture();
   t.after(() => rmSync(f.root, { recursive: true, force: true }));
   const result = await f.importer.importExactEventCommit({ record });
-  const ref = `refs/heads/ci/github/73/${sha}`;
+  const ref = `refs/heads/ci/github/73/${record.deliveryId}`;
 
   assert.deepEqual(result, {
     repositoryId: 73,
@@ -118,11 +118,11 @@ test('fetches a same-repository pull request head ref while preserving the appro
   t.after(() => rmSync(f.root, { recursive: true, force: true }));
   const result = await f.importer.importExactEventCommit({ record: pullRecord });
   assert.equal(f.calls[3].args.at(-1), 'refs/pull/52/head');
-  assert.equal(result.ref, `refs/heads/ci/github/73/${sha}`);
+  assert.equal(result.ref, `refs/heads/ci/github/73/${record.deliveryId}`);
 });
 
 test('reuses an existing exact SHA CI ref and never overwrites a ref', async (t) => {
-  const ref = `refs/heads/ci/github/73/${sha}`;
+  const ref = `refs/heads/ci/github/73/${record.deliveryId}`;
   const exact = fixture({ existingRef: `${sha}\t${ref}\n` });
   t.after(() => rmSync(exact.root, { recursive: true, force: true }));
   assert.equal((await exact.importer.importExactEventCommit({ record })).status, 'already_present');

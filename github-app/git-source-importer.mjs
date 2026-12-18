@@ -244,7 +244,7 @@ export function createGitSourceImporter({
         githubRemote,
         cheaplyRemote,
       });
-      const targetRef = `refs/heads/ci/github/${source.repositoryId}/${source.commitSha}`;
+      const targetRef = `refs/heads/ci/github/${source.repositoryId}/${source.deliveryId}`;
 
       async function git(args) {
         let result;

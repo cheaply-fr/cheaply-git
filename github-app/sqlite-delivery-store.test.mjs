@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { createSQLiteDeliveryStore, DeliveryStoreError } from './sqlite-delivery-store.mjs';
 
 const deliveryId = '4c4a4b95-52d3-4f4f-9f35-5ddffceca600';
@@ -38,7 +39,8 @@ test('durably queues a delivery and returns the same record after reopening', (t
   assert.deepEqual(store.get(deliveryId), {
     deliveryId, installationId: 81, repositoryId: 17, commitSha: 'a'.repeat(40), ref: 'refs/heads/main',
     event: 'push', action: null, pullRequestNumber: null, status: 'queued', createdAt: 1234,
-    claimCount: 0, workerId: null, leaseExpiresAt: null, runId: null, lastErrorCode: null,
+    claimCount: 0, workerId: null, leaseExpiresAt: null, checkRunId: null, dispatchStartedAt: null,
+    runId: null, lastErrorCode: null,
   });
   store.close();
   const reopened = createSQLiteDeliveryStore(filename);
@@ -92,6 +94,68 @@ test('releasing a claim requeues it without losing delivery identity', (t) => {
   assert.equal(released.status, 'queued');
   assert.equal(released.lastErrorCode, 'upstream_unavailable');
   assert.equal(store.claimNext('worker-two', { now: 2000 }).claimCount, 2);
+});
+
+test('persists Check Run and dispatch intent once, then reconciles instead of duplicating after restart', (t) => {
+  const { filename, store } = fixture(t);
+  store.acceptAndQueue(base, 100);
+  const first = store.claimNext('worker-one', { now: 1000, leaseMs: 2000 });
+  rejectsCode(() => store.beginDispatch(deliveryId, 'worker-one', 1100), 'check_run_required');
+  store.recordCheckRun(deliveryId, 'worker-one', 505);
+  const intent = store.beginDispatch(deliveryId, 'worker-one', 1200);
+  assert.equal(intent.started, true);
+  assert.equal(intent.record.dispatchStartedAt, 1200);
+  assert.equal(store.beginDispatch(deliveryId, 'worker-one', 1300).started, false);
+  store.close();
+
+  const reopened = createSQLiteDeliveryStore(filename);
+  assert.equal(reopened.get(deliveryId).checkRunId, 505);
+  assert.equal(reopened.get(deliveryId).dispatchStartedAt, 1200);
+  assert.equal(reopened.get(deliveryId).runId, null);
+  const retry = reopened.claimNext('worker-two', { now: 3000, leaseMs: 2000 });
+  assert.equal(retry.claimCount, 2);
+  assert.equal(retry.dispatchStartedAt, 1200);
+  assert.equal(reopened.beginDispatch(deliveryId, 'worker-two', 3100).started, false);
+  assert.equal(reopened.recordRunId(deliveryId, 'worker-two', 812).runId, '812');
+  rejectsCode(() => reopened.recordRunId(deliveryId, 'worker-two', 813), 'run_id_conflict');
+  const completed = reopened.complete(deliveryId, 'worker-two', { errorCode: 'reconciled_failure' });
+  assert.equal(completed.runId, '812');
+  reopened.close();
+});
+
+test('upgrades an existing v1 queue table by adding restart-safe execution columns', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'cheaply-github-app-v1-store-'));
+  const filename = join(directory, 'deliveries.sqlite');
+  const old = new DatabaseSync(filename);
+  old.exec(`CREATE TABLE github_ci_deliveries (
+    delivery_id TEXT PRIMARY KEY,
+    installation_id INTEGER NOT NULL CHECK (installation_id > 0),
+    repository_id INTEGER NOT NULL CHECK (repository_id > 0),
+    commit_sha TEXT NOT NULL CHECK (length(commit_sha) = 40),
+    ref TEXT NOT NULL CHECK (substr(ref, 1, 11) = 'refs/heads/' AND length(ref) <= 250),
+    event TEXT NOT NULL CHECK (event IN ('push', 'pull_request')),
+    action TEXT,
+    pull_request_number INTEGER CHECK (pull_request_number IS NULL OR pull_request_number > 0),
+    status TEXT NOT NULL CHECK (status IN ('queued', 'claimed', 'completed', 'failed')),
+    created_at INTEGER NOT NULL,
+    claim_count INTEGER NOT NULL DEFAULT 0 CHECK (claim_count >= 0),
+    worker_id TEXT,
+    lease_expires_at INTEGER,
+    run_id TEXT,
+    last_error_code TEXT,
+    CHECK ((status = 'claimed' AND worker_id IS NOT NULL AND lease_expires_at IS NOT NULL) OR
+           (status != 'claimed' AND worker_id IS NULL AND lease_expires_at IS NULL))
+  ) STRICT;`);
+  old.close();
+  const store = createSQLiteDeliveryStore(filename);
+  t.after(() => {
+    try { store.close(); } catch { /* Test may have closed it. */ }
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const migrated = store.acceptAndQueue(base, 500);
+  assert.equal(migrated.status, 'queued');
+  assert.equal(store.get(deliveryId).checkRunId, null);
+  assert.equal(store.get(deliveryId).dispatchStartedAt, null);
 });
 
 test('rejects invalid persistence paths and malformed queue records', () => {

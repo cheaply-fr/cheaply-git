@@ -46,6 +46,23 @@ function runResponse(overrides = {}) {
   };
 }
 
+function listedRun(overrides = {}) {
+  return {
+    id: 812,
+    repository_id: repository.id,
+    path: '.gitea/workflows/ci.yml',
+    head_sha: sha,
+    head_branch: 'cheaply-ci/3/abc123',
+    event: 'workflow_dispatch',
+    status: 'in_progress',
+    conclusion: null,
+    run_attempt: 1,
+    created_at: '2026-12-18T12:15:00Z',
+    html_url: 'https://git.cheaply.fr/cheaply-fr/pdfeditor-cheaply-fr/actions/runs/812',
+    ...overrides,
+  };
+}
+
 function client(fetchImpl) {
   return createCheaplyGitActionsClient({ baseUrl, token, repository, fetchImpl });
 }
@@ -167,6 +184,57 @@ test('fails closed when any returned run binding or state differs', async () => 
   }
   const redirect = client(async () => new Response(null, { status: 302, headers: { location: 'https://attacker.invalid' } }));
   await assert.rejects(redirect.readWorkflowRun(expected), (error) => error.code === 'gitea_api_redirect_rejected');
+});
+
+test('reconciles an uncertain dispatch using exact repo, workflow, branch, SHA, event and timestamp', async () => {
+  let observedUrl;
+  const api = client(async (url) => {
+    observedUrl = new URL(url);
+    return response({ total_count: 3, workflow_runs: [
+      listedRun(),
+      listedRun({ id: 811, created_at: '2026-12-18T12:10:00Z' }),
+      listedRun({ id: 810, head_sha: 'b'.repeat(40) }),
+    ] });
+  });
+  const matches = await api.findWorkflowRuns({
+    ...expected,
+    notBefore: Date.parse('2026-12-18T12:14:00Z'),
+  });
+  assert.equal(observedUrl.pathname, '/api/v1/repos/cheaply-fr/pdfeditor-cheaply-fr/actions/workflows/ci.yml/runs');
+  assert.equal(observedUrl.searchParams.get('event'), 'workflow_dispatch');
+  assert.equal(observedUrl.searchParams.get('branch'), 'cheaply-ci/3/abc123');
+  assert.equal(observedUrl.searchParams.get('head_sha'), sha);
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].runId, 812);
+  assert.equal(matches[0].createdAt, Date.parse('2026-12-18T12:15:00Z'));
+});
+
+test('paginates bounded run reconciliation and rejects unstable or malformed results', async () => {
+  const calls = [];
+  const runs = Array.from({ length: 51 }, (_, index) => listedRun({
+    id: 900 + index,
+    created_at: `2026-12-18T12:${String(index % 60).padStart(2, '0')}:00Z`,
+  }));
+  const api = client(async (url) => {
+    const parsed = new URL(url);
+    calls.push(parsed);
+    const page = Number(parsed.searchParams.get('page'));
+    return response({ total_count: 51, workflow_runs: page === 1 ? runs.slice(0, 50) : runs.slice(50) });
+  });
+  const matches = await api.findWorkflowRuns({ ...expected, notBefore: 0 });
+  assert.equal(calls.length, 2);
+  assert.equal(matches.length, 51);
+
+  const changed = client(async (_url, options) => {
+    const page = new URL(_url).searchParams.get('page');
+    return response({ total_count: page === '1' ? 51 : 52, workflow_runs: page === '1' ? runs.slice(0, 50) : runs.slice(50) });
+  });
+  await assert.rejects(changed.findWorkflowRuns({ ...expected, notBefore: 0 }),
+    (error) => error.code === 'workflow_run_list_changed');
+
+  const malformed = client(async () => response({ total_count: 1, workflow_runs: [{ id: 812 }] }));
+  await assert.rejects(malformed.findWorkflowRuns({ ...expected, notBefore: 0 }),
+    (error) => error.code === 'workflow_run_list_invalid');
 });
 
 test('requires a bounded persistent-looking HTTPS API base and repository-bound token', () => {
