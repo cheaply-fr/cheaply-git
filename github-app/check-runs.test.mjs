@@ -153,6 +153,36 @@ test('completes only the persisted check bound to same repo, SHA, app and delive
   assert.equal(JSON.stringify(result).includes(tokenSecret), false);
 });
 
+test('reconciles an exact completed Check Run after a response-loss retry without PATCH', async () => {
+  let patches = 0;
+  const { writer } = createWriter(async (_url, options) => {
+    if (options.method === 'PATCH') patches += 1;
+    return apiResponse(checkRun({
+      status: 'completed', conclusion: 'success',
+      output: { title: 'Cheaply Git CI', summary: 'Artifact sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa verified.' },
+    }));
+  });
+  const summary = 'Artifact sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa verified.';
+  const result = await writer.complete({
+    ...identity(), checkRunId, conclusion: 'success', summary,
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.conclusion, 'success');
+  assert.equal(patches, 0);
+});
+
+test('does not overwrite a completed Check Run with a different result', async () => {
+  let patches = 0;
+  const { writer } = createWriter(async (_url, options) => {
+    if (options.method === 'PATCH') patches += 1;
+    return apiResponse(checkRun({ status: 'completed', conclusion: 'failure', output: { title: 'Cheaply Git CI', summary: 'different' } }));
+  });
+  await assert.rejects(writer.complete({
+    ...identity(), checkRunId, conclusion: 'success', summary: 'verified',
+  }), (error) => error instanceof GitHubCheckRunError && error.code === 'check_completed_with_different_result');
+  assert.equal(patches, 0);
+});
+
 test('refuses mismatched check binding without issuing PATCH', async () => {
   for (const changed of [
     { head_sha: 'b'.repeat(40) },
@@ -167,7 +197,7 @@ test('refuses mismatched check binding without issuing PATCH', async () => {
       return apiResponse(checkRun(changed));
     });
     await assert.rejects(writer.complete(identity({ checkRunId, conclusion: 'success', summary: 'ok' })), (error) =>
-      error instanceof GitHubCheckRunError && error.code === 'check_run_binding_mismatch');
+      error instanceof GitHubCheckRunError && ['check_run_binding_mismatch', 'check_completed_with_different_result'].includes(error.code));
     assert.equal(patches, 0);
   }
 });

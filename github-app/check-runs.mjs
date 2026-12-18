@@ -182,6 +182,13 @@ export function createGitHubCheckRunWriter({
       const token = await tokenFor(identity);
       const path = apiPath(owner, repository, checkRunId);
       const existing = await request(path, { token });
+      if (existing?.status === 'completed') {
+        validCheckRun(existing, { checkRunId, sha, deliveryId, checkName, appId, status: 'completed' });
+        if (existing.conclusion !== conclusion || existing.output?.title !== checkName || existing.output?.summary !== summary) {
+          fail('check_completed_with_different_result');
+        }
+        return Object.freeze({ checkRunId, repositoryId, installationId, sha: sha.toLowerCase(), deliveryId, status: 'completed', conclusion });
+      }
       validCheckRun(existing, { checkRunId, sha, deliveryId, checkName, appId, status: 'in_progress' });
       const completedAt = now();
       const result = await request(path, {
