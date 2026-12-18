@@ -38,7 +38,6 @@ function createAdapters(overrides = {}) {
     readInstallation: async (id) => { calls.reads.push('installation'); return { id, repository_selection: 'selected' }; },
     listInstallationRepositories: async () => ({ complete: true, repositories: [repo] }),
     listApprovedRepositoryIds: async () => [repositoryId],
-    readRepository: async () => repo,
     readBinding: async () => binding,
     acceptAndQueue: async (record) => { calls.queue.push(record); return { status: 'queued' }; },
     ...overrides,
@@ -83,13 +82,17 @@ test('rejects a push to a branch outside the exact binding allowlist', async () 
 });
 
 test('refuses public repo, all-repo installation and incomplete installation pagination', async () => {
-  const publicRepo = createAdapters({ readRepository: async () => ({ ...repo, private: false }) });
+  const publicRepo = createAdapters({ listInstallationRepositories: async () => ({ complete: true, repositories: [{ ...repo, private: false }] }) });
   await rejectsCode(run('push', publicRepo, {}), 'repository_not_private');
   assert.equal(publicRepo.calls.queue.length, 0);
 
   const allRepos = createAdapters({ readInstallation: async (id) => ({ id, repository_selection: 'all' }) });
   await rejectsCode(run('push', allRepos, {}), 'selection_not_private');
   assert.equal(allRepos.calls.queue.length, 0);
+
+  const suspended = createAdapters({ readInstallation: async (id) => ({ id, repository_selection: 'selected', suspended_at: '2026-01-01T00:00:00Z' }) });
+  await rejectsCode(run('push', suspended, {}), 'installation_suspended');
+  assert.equal(suspended.calls.queue.length, 0);
 
   const incomplete = createAdapters({ listInstallationRepositories: async () => ({ complete: false, repositories: [repo] }) });
   await rejectsCode(run('push', incomplete, {}), 'incomplete_installation_list');

@@ -7,7 +7,6 @@ export function createGitHubSourceWebhookServer({
   readInstallation,
   listInstallationRepositories,
   listApprovedRepositoryIds,
-  readRepository,
   readBinding,
   maxBodyBytes,
 }) {
@@ -18,7 +17,6 @@ export function createGitHubSourceWebhookServer({
     readInstallation,
     listInstallationRepositories,
     listApprovedRepositoryIds,
-    readRepository,
     readBinding,
     acceptAndQueue: store.acceptAndQueue,
   };

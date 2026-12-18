@@ -100,7 +100,7 @@ export function createGitHubWebhookServer({ webhookSecret, processDelivery, maxB
       if (error && typeof error.code === 'string' &&
           ['repository_not_private', 'repository_not_installed', 'repository_not_approved',
             'selection_not_private', 'repository_ineligible', 'binding_mismatch', 'fork_not_supported',
-            'event_not_scheduled', 'invalid_commit', 'missing_identity'].includes(error.code)) {
+            'event_not_scheduled', 'invalid_commit', 'missing_identity', 'installation_suspended'].includes(error.code)) {
         sendJson(response, 403, { error: 'source_not_authorized' });
         return;
       }

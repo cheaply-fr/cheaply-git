@@ -53,7 +53,6 @@ export async function acceptGitHubSourceDelivery({
   readInstallation,
   listInstallationRepositories,
   listApprovedRepositoryIds,
-  readRepository,
   readBinding,
   acceptAndQueue,
 }) {
@@ -66,23 +65,29 @@ export async function acceptGitHubSourceDelivery({
     reject('missing_identity', 'The signed source event has no valid installation or repository ID.');
   }
   if (typeof readInstallation !== 'function' || typeof listInstallationRepositories !== 'function' ||
-      typeof listApprovedRepositoryIds !== 'function' || typeof readRepository !== 'function' ||
+      typeof listApprovedRepositoryIds !== 'function' ||
       typeof readBinding !== 'function' || typeof acceptAndQueue !== 'function') {
     reject('incomplete_adapters', 'The trusted GitHub readers and durable queue adapter are required.');
   }
 
-  const [installation, repositoryPage, approvedRepositoryIds, repository, binding] = await Promise.all([
+  const [installation, repositoryPage, approvedRepositoryIds, binding] = await Promise.all([
     readInstallation(installationId),
     listInstallationRepositories(installationId),
     listApprovedRepositoryIds(installationId),
-    readRepository(repositoryId),
     readBinding(repositoryId),
   ]);
   if (!installation || installation.id !== installationId) {
     reject('installation_mismatch', 'Fresh GitHub installation metadata did not match the delivery.');
   }
+  if (installation.suspended_at != null) {
+    reject('installation_suspended', 'GitHub has suspended this App installation.');
+  }
   if (!repositoryPage || repositoryPage.complete !== true || !Array.isArray(repositoryPage.repositories)) {
     reject('incomplete_installation_list', 'The full selected-repository list could not be verified.');
+  }
+  const repository = repositoryPage.repositories.find((candidate) => candidate?.id === repositoryId);
+  if (!repository) {
+    reject('repository_not_installed', 'Delivery repository is not in the current selected installation.');
   }
 
   let authorized;

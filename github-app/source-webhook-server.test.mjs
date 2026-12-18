@@ -39,7 +39,6 @@ test('HTTP webhook verifies and queues one private push durably, then deduplicat
     readInstallation: async (id) => ({ id, repository_selection: 'selected' }),
     listInstallationRepositories: async () => ({ complete: true, repositories: [{ id: repositoryId, private: true, archived: false, fork: false }] }),
     listApprovedRepositoryIds: async () => [repositoryId],
-    readRepository: async () => ({ id: repositoryId, private: true, archived: false, fork: false }),
     readBinding: async () => binding,
   });
   await new Promise((resolve, reject) => {
@@ -77,7 +76,7 @@ test('public downgrade is rejected against fresh GitHub metadata without queuein
     readInstallation: async (id) => ({ id, repository_selection: 'selected' }),
     listInstallationRepositories: async () => ({ complete: true, repositories: [{ id: repositoryId, private: true, archived: false, fork: false }] }),
     listApprovedRepositoryIds: async () => [repositoryId],
-    readRepository: async () => ({ id: repositoryId, private: false, archived: false, fork: false }),
+    listInstallationRepositories: async () => ({ complete: true, repositories: [{ id: repositoryId, private: false, archived: false, fork: false }] }),
     readBinding: async () => binding,
   });
   await new Promise((resolve, reject) => {
