@@ -7,6 +7,8 @@ Cheaply Git is a self-hosted software delivery platform built on Gitea. Its goal
 
 This repository contains the public deployment baseline and product roadmap. The production pilot runs on a Dell R730. See [the architecture](docs/architecture.md) for what the baseline provides and [the roadmap](ROADMAP.md) for the remaining work.
 
+For the planned generic GitHub App that routes CI for **private repositories only** to Cheaply Git, see the [App design and per-repository setup](docs/github-app-ci.md) and [current private-repository inventory](docs/github-app-rollout-inventory.md). The App and its installation flow are not implemented yet; this documentation does not indicate that any repository has been switched.
+
 ## Run the reference Git service
 
 Install Docker with the Compose plugin, then run these commands from a terminal on the host. The same commands work in PowerShell and in a Linux shell.
