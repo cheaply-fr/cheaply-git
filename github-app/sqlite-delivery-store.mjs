@@ -222,6 +222,7 @@ export function createSQLiteDeliveryStore(filename) {
     UPDATE github_ci_bindings SET enabled = 0, updated_at = ?
     WHERE github_repository_id = ? AND installation_id = ? AND enabled = 1
   `);
+  const disableInstallationBindings = db.prepare('UPDATE github_ci_bindings SET enabled = 0, updated_at = ? WHERE installation_id = ? AND enabled = 1');
   const listInstallationBindings = db.prepare('SELECT * FROM github_ci_bindings WHERE installation_id = ? ORDER BY github_repository_id');
 
   function transaction(work) {
@@ -287,6 +288,17 @@ export function createSQLiteDeliveryStore(filename) {
             if (row.enabled === 1) revoked.push(row.github_repository_id);
           }
         }
+        return Object.freeze(revoked);
+      });
+    },
+
+    revokeInstallation(installationId, now = Date.now()) {
+      if (!Number.isSafeInteger(installationId) || installationId <= 0 || !Number.isSafeInteger(now) || now <= 0) {
+        reject('installation_identity_invalid', 'Installation identity is invalid.');
+      }
+      return transaction(() => {
+        const revoked = listInstallationBindings.all(installationId).filter((row) => row.enabled === 1).map((row) => row.github_repository_id);
+        disableInstallationBindings.run(now, installationId);
         return Object.freeze(revoked);
       });
     },

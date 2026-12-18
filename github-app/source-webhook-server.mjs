@@ -1,4 +1,5 @@
 import { acceptGitHubSourceDelivery } from './source-delivery.mjs';
+import { reconcileGitHubInstallationEvent } from './installation-delivery.mjs';
 import { createGitHubWebhookServer } from './webhook-server.mjs';
 
 export function createGitHubSourceWebhookServer({
@@ -10,8 +11,9 @@ export function createGitHubSourceWebhookServer({
   readBinding,
   maxBodyBytes,
 }) {
-  if (!store || typeof store.acceptAndQueue !== 'function') {
-    throw new TypeError('A persistent idempotent delivery store is required.');
+  if (!store || typeof store.acceptAndQueue !== 'function' ||
+      typeof store.reconcileInstallationSelection !== 'function' || typeof store.revokeInstallation !== 'function') {
+    throw new TypeError('A persistent delivery and installation-revocation store is required.');
   }
   const dependencies = {
     readInstallation,
@@ -23,6 +25,8 @@ export function createGitHubSourceWebhookServer({
   return createGitHubWebhookServer({
     webhookSecret,
     maxBodyBytes,
-    processDelivery: (request) => acceptGitHubSourceDelivery({ ...request, ...dependencies }),
+    processDelivery: (request) => ['installation', 'installation_repositories'].includes(request.event)
+      ? reconcileGitHubInstallationEvent({ ...request, store, readInstallation, listInstallationRepositories, listApprovedRepositoryIds })
+      : acceptGitHubSourceDelivery({ ...request, ...dependencies }),
   });
 }
