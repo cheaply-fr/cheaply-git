@@ -93,3 +93,11 @@ The authenticated `user/orgs` and `user/repos?affiliation=owner,organization_mem
 ### Billing data access gap — 2026-12-19
 
 Read-only GitHub Actions billing API checks could not return spend data with the current credential: the personal billing endpoint requires the `user` scope, and the organization endpoint returned HTTP 410 (moved API) plus a missing `admin:org` scope requirement. No credential scope was changed. Thus the portfolio snapshot above does not quantify Actions compute, artifact/cache storage, Packages, Codespaces, seats or other charges. Before publishing a savings estimate, use an authorized billing administrator/report export or obtain an explicitly approved minimal read-only billing identity; do not broaden a repository App token or deploy credential for this purpose.
+
+### Isolated boot-fixture preflight refresh — 2026-12-19 17:05 UTC
+
+The staged review package `F:\\CheaplyGit\\startup-review-a8a233aae0ed` has manifest SHA-256 `a8a233aae0ed4101a887ed52b12ce6f5936dd826ae461d661767424719f1930c`. Its packaged evidence verifier passed 21/21 synthetic cases, and `Test-CheaplyGitBootInputs.ps1` passed 15/15 bounded input cases. These tests do not register or start a task or VM.
+
+A fresh read-only `Get-CheaplyGitBootInputs.ps1` against that exact package found: package owner matches this account; fixture overlay is 32 GiB; the shared base image exists but its expected SHA-256 pin does not match; Windows Hypervisor Platform is not enabled; four existing QEMU processes declare WHPX; fixture ports are free; no boot task, installed launcher or boot report exists; Task Scheduler Operational history is disabled. No changes were made. Do not start the fixture against an unpinned base image, alter hypervisor features, enable logs, or register an elevated task without the reviewed exact-image pin and the required admin/maintenance window. The existing VMs were left running.
+
+The live Gitea container remains healthy with restart count 0 at this read and `restartPolicy=always`; its gateway and tunnel also report `restartCount=0`. This is a point-in-time read, not proof of unattended recovery or absence of the previously reported Docker-agent restart behavior.
