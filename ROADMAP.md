@@ -113,3 +113,11 @@ Across the 115 repositories visible to the authenticated account, the read-only 
 ### Latest-run runner-label audit — 2026-12-19
 
 For the 29 repositories with a latest run, job metadata shows 27 runs configured only with standard GitHub-hosted OS labels (Ubuntu, Windows or macOS). Two runs include special labels: Maintain run `50278435220` targets `maintain-r730-validate-50278435220-1` but is cancelled; PixelForge run `50322904253` is entirely skipped (its jobs carry labels including `photo-github-publish`). Neither reports an assigned runner name. Therefore this readback does not establish that either special R730 runner executed a job. Eight latest runs are failures; job metadata shows their configured runner labels, but no raw logs were opened and no spend was attributed. Continue to require exact successful protected-run evidence and actual assigned runner identity before accepting any R730 CI migration.
+
+### Maintain source-selector PR #114 local validation — 2026-12-19
+
+The exact PR head `24d01dfab78b1adb11e11399dce49905638dcdbb` was checked in a detached worktree based on its GitHub PR ref. `pnpm install --frozen-lockfile` completed using the committed lockfile; `pnpm test` passed all 932 tests with zero skips, and `pnpm build` completed successfully. These results validate the current PR tree on this Windows workstation only.
+
+GitHub still reports PR #114 as **open and draft**, based on `ad3cc0a46628f2f525ef15ab3c677d912a3323c0`. Both required checks (`Maintain quality/verify` and `Validate Maintain/test-and-build`) are **cancelled**. The latest protected-main deployment and validation runs are successful on the existing main SHA, but they do not validate this PR. No PR state, branch protection, runner, D1 data, Worker version or production traffic was changed by the local validation.
+
+**Next gate:** provide an authorized repository-scoped Maintain validation runner and run the two required checks against this exact PR head. Keep PR #114 draft until protected CI and role-gated real-app browser acceptance pass. Then validate selector state against live project authority, source/mirror freshness, CI mode, deployment revision and rollback evidence; test the R730↔Google switch and failback without mixed-origin sessions. Do not infer completion from the local 932-test pass or the previously successful deployment of `main`.
