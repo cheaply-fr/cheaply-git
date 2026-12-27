@@ -366,3 +366,11 @@ node --test tests/signing-inspector-timing.test.mjs tests/signing-certificate-pr
 ```
 
 Result: 4 passed, 4 failed, 1 skipped. Three inspector success-path cases failed with `inspection-unavailable` from the isolated child; the certificate-preparation route then returned 503 where the fixture expects 201. The child-launch cause remains unknown. No source was changed and the previously rejected diagnostic was not retried. Ubuntu WSL is already running, but it has no `node` executable; no package was installed and the distro was left running. Linux reproduction is therefore still unavailable with the current installed toolchain. The existing build/lint/typecheck passes do not clear this test gap.
+
+## Fresh R730 recovery preflight — 2026-12-27
+
+Ran the existing read-only `Get-CheaplyGitBackupPreflight.ps1` without source-payload or retained-archive verification switches. Gitea remained healthy as container `94e8c730...`, started `2026-12-25T15:15:21Z`; capture targets remain `/etc/gitea` and `/var/lib/gitea`. The preflight observed about 1.07 GB across 5,108 files, with the live SQLite header in rollback-compatible mode and no journal/WAL/SHM sidecars. It also identified the running PDF and Cutline inbound-mirror journal volumes, with a 64 MiB snapshot reserve. Estimated archive size is about 1.22 GB and calculated local capacity is sufficient; the retention destination is on a different physical disk from the application/journal sources.
+
+This is capacity and source-state evidence only. There are still **zero** encrypted archive/checksum pairs, no pinned independent public recipient, no R2 credential binding, and no startup fixture or receipt. Off-host transfer capacity was not checked. A second local disk on the R730 is not an independent recovery domain. No backup, container change, credential read, or startup-task change was performed. Full recoverability remains unproven.
+
+The machine-readable read-only result is `outputs/cheaply-git-backup-preflight-current-2026-12-27.json`.
