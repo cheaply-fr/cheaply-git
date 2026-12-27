@@ -573,3 +573,13 @@ Using the saved exact main pair in the local reconciliation checkout—GitHub `d
 The preview writes only a local unreferenced merge-tree object; the checkout remains clean and neither main ref changed. This is not a reconciliation commit or a merge recommendation. Given the user's stated GitHub source direction, a reviewed PR must preserve both commit histories while resolving these conflicts and rerunning exact protected acceptance; do not overwrite either main or assume auto-merged paths are behaviorally compatible. The saved source refs still need a fresh read before such a PR is prepared.
 
 A fresh noninteractive `git ls-remote` read after the preview confirmed both saved tips are still current: GitHub main `d82c29d369d5fb636db3f448aa9c09a526b508f5`, Cheaply Git main `0cf7b9663671ee688cd9a6870306a5f0a49dabc7`. The local preview pair therefore matches the currently advertised main refs; credentials were not printed and no ref was changed.
+
+## Fresh pilot branch/tag parity — 2026-12-27 07:32 UTC
+
+Noninteractive `git ls-remote --heads --tags` reads succeeded against both GitHub and Cheaply Git for all three pilot repositories. Comparing ref names and exact 40-character object IDs (excluding annotated-tag peeled pseudo-refs):
+
+- **PDF Editor:** GitHub 60 refs; Cheaply Git 61; 60 exact matches, no same-name SHA differences, and one Cheaply Git-only ref `refs/heads/ci-policy/pdf-app-control-v1`. Both `main` refs are `8621a93457b8880de9e47622975985e35709a67c`.
+- **Cutline:** 290 refs on each side; all 290 match exactly, with no side-only or same-name divergent refs. Both `main` refs are `92b36e9a50a47fdd4722c56c40b1f55811f4a3ee`. This clears advertised source-ref parity only; its failed protected run and unavailable production health/billing gate still prevent migration acceptance.
+- **PixelForge:** GitHub 589; Cheaply Git 593; 578 exact matches, 8 GitHub-only, 12 Cheaply Git-only, and 3 same-name divergent refs: `main`, `claude/painting-session-fixes`, and `fix/local-draft-delete-20261210`. Main remains GitHub `d82c29d369d5fb636db3f448aa9c09a526b508f5` versus Cheaply Git `0cf7b9663671ee688cd9a6870306a5f0a49dabc7`.
+
+These are current advertised branch/tag refs, not a synchronization operation. No ref was pushed, deleted, force-updated, or merged. Keep GitHub as the stated source direction and preserve all current refs until the PixelForge conflicts are owner-reviewed and a protected reconciliation candidate passes CI.
