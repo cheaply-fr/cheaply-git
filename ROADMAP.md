@@ -511,3 +511,7 @@ The Photo WSL runner service is independently failing outside Docker due to conf
 ## PixelForge main-history divergence detail — 2026-12-27
 
 Read-only comparison of the two exact main commits from the fresh ref inventory is possible in the local reconciliation checkout: GitHub main `d82c29d369d5fb636db3f448aa9c09a526b508f5`, Cheaply Git main `0cf7b9663671ee688cd9a6870306a5f0a49dabc7`. Neither commit is an ancestor of the other. The available merge base is `2f5572656e4e7cc16f5f6ee498784b1530a5afe6` (2026-12-10); Git reports 35 commits unique to GitHub and 44 unique to Cheaply Git, and the two trees differ at 306 paths. This exceeds a safe automatic mirror fast-forward. Preserve both histories and all refs; an app owner must identify the authoritative direction and review the combined candidate before any main update, protected CI, or deployment.
+
+## Gitea data mount and host-volume readback — 2026-12-27
+
+Read-only inspection of the running `cheaply-git-git-1` container confirms `/etc/gitea` and `/var/lib/gitea` are bind-mounted from `F:\CheaplyGit\config` and `F:\CheaplyGit\data`, rather than the container writable layer. The backing F: volume reports NTFS and healthy with approximately 1.78 TB free; `F:\CheaplyGit\data\gitea.db` exists at 21,987,328 bytes. This establishes host-local persistent mounts only. It does not establish a second independent copy, an encrypted off-host archive, application-consistent snapshot, or successful restore. The recovery gate remains open.
