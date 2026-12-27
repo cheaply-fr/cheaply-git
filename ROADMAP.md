@@ -420,3 +420,14 @@ A follow-up read-only GET parsed 12 script URLs from the live preview HTML. The 
 ## Cutline health and billing recheck — 2026-12-27
 
 Fresh read-only GETs to `https://videoeditor.cheaply.fr` returned HTTP 500 for `/healthz/` and HTTP 503 for `/health`, `/readyz`, and `/release.json`, all with Google-generated HTML. A direct R730 rehearsal read at `127.0.0.1:28085` returned `/release.json` 200 for `0.1.177` / `6016c4c0da253b06e89654ee5acdf83c51d4794e`, but `/health` returned the SPA HTML, not a health document. Fresh read-only Cloud Billing state for `cutline-editor-prod-20261007` is `billingEnabled=False`. Do not re-enable billing or change traffic under this migration task. The source-ref parity finding does not make Cutline ready; production availability and a real health endpoint remain blocked on the authorized billing owner and app runtime.
+
+## PDF PR #38 exact-head local validation — 2026-12-27
+
+Rechecked the exact PR #38 head `6c6614008cd6d00de6c687d02072ae559323f63d` from the clean local worktree `work/pdf-source-reconcile-exact-404`, without installs or remote changes:
+
+- Static Hosting 404 config tests: **4/4 passed** (`node --test tests/firebase-hosting-static-404.test.mjs`).
+- Lint, TypeScript typecheck, production build, and `verify:build`: all passed; verifier reported `Static production bundle verified.`
+- Full Node suite: **748 passed, 0 failed, 22 conditional skips** (770 total).
+- Full local browser suite: **104 passed, 0 failed, 73 conditional skips** (177 total), using the built `dist/client` through the repository's loopback-only static fixture with `PDFEDITOR_BROWSER_EXPECT_LOCAL_ONLY=true` on port 4313. The port was free before the run and had no listener after; the worktree remained clean.
+
+These results validate the local candidate and its browser regressions. They do not prove GitHub's protected workflow, effective Firebase custom headers, hosted preview staging, rollback, or production health. GitHub run `51795415256` remains stranded with 11 cancelled prerequisites and a queued merge gate; do not start a runner for that job.
