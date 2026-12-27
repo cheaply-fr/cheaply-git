@@ -414,3 +414,5 @@ Read-only `git ls-remote --heads --tags` comparison was performed against GitHub
 | Cutline | 312 | 312 | All 312 advertised ref records match exactly; no missing or differing head/tag ref was observed. |
 
 This is a point-in-time heads/tags inventory, not proof of CI or artifact parity. No remote refs changed. Preserve every additional or divergent branch until a reviewed reconciliation identifies its owner and disposition; do not delete, overwrite, or force-push them. PDF and Cutline have source-ref parity, but their rollout gates remain open. PixelForge source reconciliation remains a release blocker.
+
+A follow-up read-only GET parsed 12 script URLs from the live preview HTML. The first two real chunks returned `200 text/javascript` with immutable caching, while the deliberately nonexistent chunk still returned `200 text/html` with immutable caching. This confirms working valid-asset delivery alongside the missing-asset fallback defect; it does not qualify the fix.
