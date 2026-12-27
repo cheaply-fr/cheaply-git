@@ -111,3 +111,112 @@ The coordinator's current handoff (`R730-HANDOFF.md`, updated 2026-12-18) record
 I reran the isolated Gitea replication/restore package at `2026-12-18 14:13 +01:00` from `r730-git` on Windows with Git 2.55.0 and Python 3.14.7. Its 20 recovery tests passed; the synthetic runbook passed 7/7 steps with zero receipt-schema errors. It verified a 2,658-byte throwaway Git bundle, restored 27 objects and 11 refs, and obtained the same object-list digest for standby and restore (`c064b0e84a4b95566e48bb5f8264d143d013be6079e2fc909747e6385685c50d`). The run used filesystem-only disposable bare repos and no network, credentials, or live Git service. The generated synthetic receipt SHA-256 is `8cb2a3031f29452478bb214ee9081eef6daeb7c763eff0a832cf4f255bd2caa5`.
 
 This verifies the local procedure and its synthetic negative controls, not a backup of live Gitea. The live preflight still reports **no encrypted real-service archive, R2 upload/readback, off-host restore, or boot check**. Before calling Cheaply Git recoverable, complete encrypted capture including Gitea metadata, repositories, packages, attachments, Actions artifacts and configuration; verify off-host readback and restore on an independent host; and prove unattended schedule/startup. Do not convert the portfolio count to qualified from this synthetic result. Full owner-session detail and evidence paths remain in the R730 handoff.
+
+
+## Generic App runner checkout and socket checkpoint
+
+- The exact draft PR #2 head 81d3e4b1cc253257936a5c50aa95ab4965c630f9 passed 120 tests with one skip on the R730 in the staged rootless Linux image. Node reported 24.22.1 and UID 10001, with no Podman socket, a read-only root filesystem and network disabled.
+- A separate Gitea Runner v5.4.1 rehearsal of the exact native workflow with checkout enabled reached builtin:checkout and failed because the image lacks Git. The earlier local run copied source files into the job and did not verify private remote checkout. Before enrollment, qualify a Git-enabled image and a project-scoped Cheaply Git checkout route for the job, alongside a restricted daemon route. [Gitea Runner job documentation](https://docs.gitea.com/runner/jobs/)
+- The writable daemon socket previously appeared explicitly in the inactive runner config. Changed only that profile to container.docker_host: "-" and retained DOCKER_HOST solely in the launcher. Verified the installed configuration SHA-256 c50bfdbfff6bbfc603fde4e68f9e93af34e1816665e00611f3612505b8e36b35, and confirmed the dedicated service and socket remain inactive and the registration file is absent. The earlier rejected Windows-to-WSL registration handoff was not retried. Run 55 remains without a verified runner.
+
+
+## Generic App Git-enabled runner image
+
+- Built a separate rootless R730 candidate with Git 2.53.0, Node 24.22.1 and Ubuntu CA certificates, based on the pinned App Node image. The build verified the byte counts and SHA-256 values of 37 packages against Ubuntu APT metadata before installing them with the build network disabled. Local image ID e46af80687f0d9feefde8350430bf937f68f949155334a676f277d6dbfb9f76a. The build inputs and manifest are under /var/lib/cheaply-github-app-runner/app-git-image-review-ejqe73im in the R730 Ubuntu WSL distro.
+- The candidate shallow-cloned the exact App PR #2 head from a local bare Git fixture in a network-disabled, non-root container, verified commit 81d3e4b1cc253257936a5c50aa95ab4965c630f9 and passed 120 tests, with one skip. The existing runner configuration was not switched to this image. The remaining runner gates are an image ID check at service startup, a repository-scoped HTTPS checkout route and rehearsal, and the separately approved enrollment.
+
+
+## Generic App repository-scoped Git checkout relay
+
+- Implemented and tested the candidate under work/r730-git/cheaply-github-app-runner/checkout-relay.mjs. Only upload-pack discovery and fetch for App repository ID 5's exact path are relayed to canonical git.cheaply.fr over HTTPS. The relay forwards the caller's short-lived Git Basic credential on that path only. Other repositories, Gitea API paths, push endpoints and third-party redirects are refused. The TLS listener requires explicit certificate and key inputs.
+- All four tests passed on the pinned Git-enabled App image with networking disabled apart from loopback. The fixture used synthetic authentication to run a shallow Git clone and verified that Git rejects an untrusted listener certificate. The private network and exact workflow checkout integration still need qualification against live Gitea. No live listener, token, active runner, workflow or deployment was changed.
+
+
+## Generic App workflow checkout through the private relay
+
+- Local App commit 26f349b79db7e32faae3add024c22cdff5d6b630 replaces builtin checkout with a shallow fetch over the App's fixed TLS relay URL. The workflow requests read-only Code permission for the native Gitea job token. Checkout uses the pinned listener CA, refuses redirects, verifies FETCH_HEAD against the event SHA, and does not persist the token or a Git remote. [Gitea Actions job token permissions](https://docs.gitea.com/usage/actions/token-permissions/)
+- The exact commit passed 116 tests with six skips. The isolated Linux relay suite passed five tests, including the actual checkout script against synthetic HTTPS smart Git, rejection of a wrong SHA, and verification that .git/config contains no credential or remote. The workspace runner candidate specifies an internal job network, a read-only CA mount and no engine socket. Installed runner settings and PR #2 were not advanced. The job-only network, live HTTPS checkout, daemon egress and approved enrollment remain pending.
+
+
+## Generic App private checkout network rehearsal
+
+- Exercised the TLS relay on an internal rootless Podman bridge using the staged Git-enabled image. A separate job container reached the allowed Git path over trusted TLS with synthetic authentication. It rejected an untrusted certificate, missing authentication, other repository paths and Gitea API paths. The job had no default IPv4 route or engine socket and could not reach the mock upstream port bound to the relay's loopback interface.
+- The initial two-network fixture did not reach readiness. The passing single-bridge rehearsal qualifies the client boundary with a loopback mock upstream. It does not qualify the relay's separate outbound interface or a live authenticated Gitea checkout. Both fixtures were removed, leaving no containers or extra networks in the dedicated store. Runner registration remains absent. [Podman internal networks](https://docs.podman.io/en/v5.7.1/markdown/podman-network-create.1.html)
+
+
+## Generic App two-network checkout rehearsal
+
+- Repeated the previously inconclusive two-network test with explicit frontend and transit addresses in the dedicated rootless Podman store. The job reached the TLS relay on the internal job bridge and received the allowed Git response from a separate synthetic upstream on the transit bridge. The job could not connect directly to the upstream or the relay's transit address. The test also verified TLS trust, rejection of unrelated repository and API paths, no default IPv4 route, and no engine socket.
+- The test used the Git-enabled candidate image, synthetic credentials and two disposable internal networks. Both test containers and networks were removed. The live HTTPS upstream, production runner service configuration and authorized enrollment remain open.
+
+
+## Generic App canonical checkout route and draft update
+
+- The rootless two-network rehearsal now reaches canonical Cheaply Git over HTTPS. An anonymous request from the isolated job to repository ID 5's exact Git path returned HTTP 401 with an empty response. TLS validation remained enforced. The job still could not reach the transit interface, other repository paths, Gitea API endpoints or the engine socket, and had no default IPv4 route. The fixtures were removed, leaving no containers or extra networks in the dedicated store.
+- Fast-forwarded the existing [draft PR #2](https://git.cheaply.fr/ca-cfa37e57-ffa5-4276-a765-844fcd7768e0/cheaply-github-app/pulls/2) branch to the tested workflow commit 26f349b79db7e32faae3add024c22cdff5d6b630. Authenticated Git readback verified that exact head and unchanged main 9cdaaacd034461d157a774a58f8a7a34fa5f78c2. The anonymous check proves transport and private access denial. An enrolled runner with its scoped job credential is still required to prove authenticated checkout, native CI, and the later private App pilot.
+
+
+## Generic App inactive checkout relay service package
+
+- Staged a five-file R730 review package at F:/CheaplyGit/app-checkout-launch-review-b99a7019c10d, manifest SHA-256 b99a7019c10dfb2cf85ae3209a63350e3ef3efcd1f38185b0ce43f6cb48db66c. The launcher checks the dedicated UID, pinned Git-enabled image, internal job bridge, separate transit bridge and TLS file access. The listener binds to the assigned job-network IP only, and the runner configuration mounts the public CA separately from the listener key.
+- Eleven startup network checks passed. Verified all five package files and the exact unit syntax in a Linux temporary directory with proper file modes. The F: review copy is inventory only. Network and TLS binding installation, authenticated checkout, guarded daemon egress and authorized enrollment remain open. No unit was installed or started.
+
+
+## Generic App private checkout relay active on R730
+
+- Installed the manifest-pinned relay in Ubuntu WSL with the dedicated rootless App account. It is active on its internal job-network address, has a separate outbound bridge and no published host port, and is disabled for automatic startup. The exact deployed listener, protected TLS key and separate job CA were verified from a transient job container. Canonical Cheaply Git returned an empty 401 for anonymous access, while the relay returned 404 for another repository and the API. The job had no default IPv4 route or engine socket.
+- Updated the stopped and disabled App runner to the reviewed job-only network, pinned Git-enabled image tag and read-only CA mount. Installed YAML SHA-256 fbe78dd52f650ab7379c52ec350d07acbb2c76900189c17a388e59334b730ee5. The runner registration file remains absent. Daemon egress and approved secure enrollment are still needed before the exact draft can run authenticated checkout. No production service, runner registration or branch protection was changed.
+
+
+## Generic App runner control egress
+
+- Installed a dedicated control proxy on 127.0.0.27:31289, derived from the reviewed CI proxy with a single allowed CONNECT authority and TLS SNI, git.cheaply.fr:443. The tested script SHA-256 is 1b4f025d3706e047d887c272ae3dc3164f25e5a73a6f3db4dcca8a5e3aa59ad1.
+- The inactive runner unit now requires both App proxies and applies an IPv4/IPv6 deny with only 127.0.0.27/32 allowed. An equivalent transient service verified that direct access to a previously reachable non-loopback listener was blocked, foreign CONNECT was denied, and a wrong SNI was rejected. CONNECT and trusted TLS to canonical Cheaply Git passed. The anonymous API request returned 403, so authenticated runner RPC remains unverified.
+- The runner itself was disabled and inactive on readback with no registration file. The previously rejected token handoff was not repeated, and no new workflow dispatch or production change occurred.
+
+
+## Generic App runner RPC readiness
+
+- The exact Ping service route embedded in the installed Gitea Runner v5.4.1 accepted a Connect JSON request through the restricted 127.0.0.27 control proxy. Cheaply Git returned HTTP 200 with the expected greeting for the synthetic readiness marker. The probe ran as the dedicated runner UID with the installed IP allow/deny restrictions and no registration credential.
+- Both dedicated proxies are active and disabled for automatic startup. The runner service remains inactive, disabled and without its registration file. The result verifies the real runner RPC route and serialization. Secure repository-scoped enrollment and the authenticated protected job remain open.
+
+
+## Generic App runner startup guard
+
+- Exercised the real dedicated Podman systemd service without starting the CI runner. Its Unix socket had mode 0600 and belonged to UID 994. The socket reported the exact Git-enabled image e46af80687f0d9feefde8350430bf937f68f949155334a676f277d6dbfb9f76a with job user 10001:10001 and the expected internal bridge.
+- Added and tested an ExecStartPre guard that pins the runner config, checkout CA, private socket, exact local image, internal network and authenticated-TLS Runner Ping transport. A bounded socket wait handles the Podman service's asynchronous startup. The guard passed under the dedicated UID and the runner's installed network policy. The script SHA-256 is ffd9b6f451673de5aaa620764d5a6c30a9e6eb05c910c5f53a9ab35d954f12fd.
+- Stopped the standalone Podman test service. The actual CI runner remains inactive, disabled and unregistered. Secure enrollment and the exact hosted PR job are the remaining acceptance gates; no token or workflow dispatch was issued here.
+
+## Cheaply Git cold-backup preflight — 2026-12-27
+
+Reran the packaged PowerShell preflight with source-payload and retained-archive verification against the live Gitea service. The service remained the same healthy container for the full check (`94e8c730…`, started `2026-12-25T15:15:21Z`). It observed 1,068,442,050 source bytes across 5,089 items; the SQLite database was rollback-compatible with no WAL/journal sidecars at the sampled instant. The reviewed source scan found Actions artifact contents, artifacts and job logs in the Gitea data tree. Capture-space estimate was sufficient, staging ACL and separate retention disk checks passed, and the estimated archive is below the publisher limit.
+
+The recovery gate is still open: no encrypted archive/checksum pair exists; no pinned public recovery recipient is configured; the protected R2 credential file is absent; the retained archive is missing; and no Cheaply Git boot fixture/task or receipt exists. This was read-only preflight only. No backup capture, R2 operation, schedule, service, container, volume or credential changed. Next safe step is to obtain and independently pin an offline recovery recipient public certificate plus its custody/restore plan, then authorize the first encrypted cold capture; off-host upload/readback, isolated restore and unattended boot acceptance remain separate gates.
+
+## PDF pilot current ref and preview readback — 2026-12-27
+
+Read `git ls-remote --heads --tags` from the exact PDF worktree against GitHub (`origin`) and Cheaply Git (`cheaply-git`). GitHub has 60 refs; Cheaply Git has 61. All 60 shared ref names resolve to identical commit IDs, including `main` at `8621a93457b8880de9e47622975985e35709a67c` and PR #38's candidate `codex/pdf-no-store-404-followup` at `6c6614008cd6d00de6c687d02072ae559323f63d`. The sole Cheaply Git-only ref is the documented protected-control anchor `refs/heads/ci-policy/pdf-app-control-v1` at `240a4e08438724a1c4114ba0ac89ceec193b59f5`; do not delete or mirror it as an application source branch.
+
+Fresh public GETs to the signed R730 preview return `/release.json` and `/health` HTTP 200/no-store for `0.6.6` / `24d72b1b3d1ca7e5d378b37613088d9f1392a7fd`. A deliberately missing JavaScript asset still returns HTTP 200 HTML with `public, max-age=31536000, immutable`. This confirms the preview is not running PR #38's fix. No stage, rollback, ref write, runner launch or provider change occurred. The candidate still needs a fresh qualifying protected run and accepted hosted stage/restore before the preview can be corrected.
+
+## Maintain selector protected validation readback — 2026-12-27
+
+Read-only GitHub API read for `cheaply-fr/maintain-cheaply` shows PR #114 still open and draft at `e3b07cedc679ac7bea9f3ebcb40a6e31a919a579`. Both required workflows (`Validate Maintain` / `test-and-build` and `Maintain quality` / `verify`) are queued in runs `52036770902` and `52036770863`. The repository Actions runner inventory is empty (`total_count: 0`); the PR cannot be considered validated or merge-ready from queued checks. Older attempts for `a2a75c76` were cancelled. No runner registration, dispatch, merge, production route, provider or access setting changed. Next gate is approved isolated Maintain runner availability, then exact-head protected checks and isolated staging acceptance.
+
+## PixelForge source-ref reconciliation readback — 2026-12-27
+
+Read `git ls-remote --heads --tags` from the exact Photo worktree against GitHub (`github`) and Cheaply Git (`origin`). GitHub returned 588 refs; Cheaply Git returned 593. Across the 600-name union, 581 ref names are shared and 19 appear on only one side (7 GitHub-only, 12 Cheaply Git-only); 3 shared names point at different commits. Most critically, GitHub `main` is `d82c29d369d5fb636db3f448aa9c09a526b508f5`, while Cheaply Git `main` is `0cf7b9663671ee688cd9a6870306a5f0a49dabc7`. Other divergent shared refs include `claude/painting-session-fixes` and `fix/local-draft-delete-20261210`; examples of one-sided refs include `feat/photo-github-publish-only` (GitHub only) and `feat/cheaply-git-release` (Cheaply Git only).
+
+This confirms the two histories and branch inventories cannot be treated as already reconciled. Preserve both sides and the existing GitHub deployment path. Before any sync or source-authority switch, independently map every one-sided/different ref, identify protected and production-triggering refs, and agree on a single direction with a reviewed non-overwriting reconciliation. No refs were changed by this read.
+
+## Cutline source-ref and public health readback — 2026-12-27
+
+Read `git ls-remote --heads --tags` for GitHub `cheaply-fr/cutline` and Cheaply Git `cheaply-fr/cutline`, excluding GitHub PR refs and peeled annotated-tag rows. Both sides currently expose 290 heads/tags with exact name-and-object parity; `main` is `92b36e9a50a47fdd4722c56c40b1f55811f4a3ee` on both. This clears only the Git ref parity check, not release or application qualification.
+
+Fresh public GETs to `https://videoeditor.cheaply.fr` returned HTTP 500 for `/healthz/` and HTTP 503 for `/health`, `/readyz` and `/release.json`, each with a Google-generated HTML error. The public service is not currently healthy or exposing its release identity. Do not mark Cutline staged or qualified from the source parity result. Resolve the hosting/runtime outage through the existing owner-approved path, establish exact application release metadata and health, then run real-source workflows and failover/restore acceptance. No ref or runtime was changed by these reads.
+
+## Portfolio replication direction decision recorded — 2026-12-27
+
+For application repositories, the user's explicit operating preference is to keep normal code pushes and reviews on GitHub while moving costly validation/release work to Cheaply Git/R730. Treat GitHub as the authoritative source and Cheaply Git as a private, least-privilege replica for each eligible application. Replicate exact commits, branches and tags from GitHub to Cheaply Git; never push a Cheaply Git divergence back to GitHub automatically. Do not reconcile divergent refs by overwrite or force. The Generic App repository itself, hosted on Cheaply Git, is an explicit platform-code exception and must not be conflated with app-repository direction.
+
+For PDF, current GitHub and Cheaply Git heads/tags match except for the documented Cheaply Git-only control anchor. For Cutline, heads/tags match exactly. For PixelForge, the fresh exact inventory found 22 ref differences, including divergent `main`; leave it on current production authority until an owner-reviewed per-ref reconciliation identifies all protected/workflow-triggering refs and stages the GitHub-to-Cheaply mirror without clobbering either history.
