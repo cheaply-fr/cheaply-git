@@ -621,3 +621,7 @@ The current local App checkout is `work/cheaply-github-app` at `cc3a43f1a380e0b1
 ## Maintain runner and queued-check refresh — 2026-12-27
 
 Fresh read-only GitHub API calls show Maintain PR #114 remains open, draft, and blocked at `e3b07cedc679ac7bea9f3ebcb40a6e31a919a579`; the repository Actions runner inventory is empty. Separate open PR branches `claude/maintain-114-review-repairs` at `eb15f1656800c4b9f8701f0ea4426a481f3ff655` and `claude/isolate-hosting-alert-checks` at `43fdb12e7fc9e0a23fd4d83a63062137d946d2db` have queued GitHub checks. These are not validation of PR #114's exact head and no runner was launched or enrolled.
+
+## PDF PR #38 local exact-head verification — 2026-12-27
+
+The clean local checkout `work/pdf-source-reconcile-exact-404` is at PR #38 head `6c6614008cd6d00de6c687d02072ae559323f63d`. On the existing Node dependencies, `npm test` completed with **748 passed, 22 skipped, 0 failed**; `npm run lint`, `npm run typecheck`, and `npm run build` also exited successfully. The build prerendered six routes. The skipped tests include Docker/PostgreSQL and external PDF checker fixtures, so this is not full hosted equivalence. This verifies local source/build behavior only; PR #38's protected GitHub checks, hosted preview of this exact artifact, signed rollback, and production acceptance remain open. No runner was registered and no workflow, preview, or production operation was started.
