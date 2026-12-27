@@ -555,3 +555,9 @@ The authenticated PR API and local checkout both identify exact head `e3b07cedc6
 This focused evidence does not settle the earlier full protected run's 975/976 failure in the quota-concurrency test and does not qualify hosted CI, migrations, staging, runner capacity, or production rollback. A fresh exact-head full protected run and the failing race correction remain required. PR #114 is still open, draft, and blocked; no branch, environment, runner, or deployed Worker changed.
 
 On that same exact PR #114 checkout, `pnpm build` also completed successfully using pre-existing dependencies: `tsc --noEmit`, the Worker production bundle, and the client production bundle all passed. No dependencies were installed. This adds local build evidence only; it does not resolve the full-suite quota-race failure or validate remote D1 migration 0035, the hosted PR checks, staging behavior, or a live deployment.
+
+## Latest pilot run-state refresh — 2026-12-27 07:29 UTC
+
+The older PDF run 128 at `488711171f8e...` has changed from pending to cancelled, and run 127 is also cancelled. The separate PDF run 126 at `e492e387dcf1...` is still pending. A new run 129 (`52074112301`) is pending at SHA `89f1215f1443...`; the Jobs API currently returns no visible jobs for it. It is not the PR #38 exact head, and the PDF repository runner inventory still reports **zero**, so none of these states qualifies PR #38 or permits starting its stranded signing gate. PR #38 remains open at `6c6614008cd6d00de6c687d02072ae559323f63d` with run 123's 11 cancelled prerequisites and one queued merge gate.
+
+PixelForge PR #626 remains open/draft at `1a7c600151eb...`; run 2109 and the two prior listed runs remain skipped. Maintain #114 remains open/draft at `e3b07cedc679ac7bea9f3ebcb40a6e31a919a579`, with `verify` successful and `test-and-build` failed. No runner registration, job dispatch, source update, or release was performed during this refresh.
