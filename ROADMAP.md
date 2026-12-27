@@ -388,3 +388,5 @@ Authenticated read-only GitHub API/CLI state confirms PR #38 remains open at `6c
 ## PDF preview 404 behavior recheck — 2026-12-27
 
 Read-only GETs to `https://cheaply-pdf-preview--r730-signed-vd5a2tkc.web.app` still report healthy version `0.6.6`, commit `24d72b1b3d1ca7e5d378b37613088d9f1392a7fd`. A deliberately nonexistent hashed chunk path under `/_next/static/chunks/` returned `200 text/html` with `Cache-Control: public,max-age=31536000,immutable`. The 404/no-store fix is not present in the hosted preview. No preview artifact was staged and no Hosting state changed.
+
+A second focused run used the already-installed Codex-bundled Windows Node `v24.24.0` (no install) and produced the same 4-pass / 4-fail / 1-skip result, including the same three isolated-inspector failures and certificate-preparation 503. This rules out only the `v24.22.1` versus `v24.24.0` patch-version difference; the Linux-versus-Windows environment remains the likely distinction, but the root cause is not proven. No new diagnostic was attempted.
