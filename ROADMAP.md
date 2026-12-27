@@ -431,3 +431,15 @@ Rechecked the exact PR #38 head `6c6614008cd6d00de6c687d02072ae559323f63d` from 
 - Full local browser suite: **104 passed, 0 failed, 73 conditional skips** (177 total), using the built `dist/client` through the repository's loopback-only static fixture with `PDFEDITOR_BROWSER_EXPECT_LOCAL_ONLY=true` on port 4313. The port was free before the run and had no listener after; the worktree remained clean.
 
 These results validate the local candidate and its browser regressions. They do not prove GitHub's protected workflow, effective Firebase custom headers, hosted preview staging, rollback, or production health. GitHub run `51795415256` remains stranded with 11 cancelled prerequisites and a queued merge gate; do not start a runner for that job.
+
+## Local recovery-suite verification — 2026-12-27
+
+Ran the installed Python `unittest` modules for encrypted restore, segmented archives, signed Gitea restore receipts, retained-backup inspection, R2 publishing and HTTPS transport fixtures, recovery boot/supervision, and recovery-kit verification:
+
+```text
+python -B -m unittest -v test_restore_cheaply_git_backup test_sealed_segments test_gitea_bare_restore_receipt test_inspect_cheaply_git_retained_backup test_publish_cheaply_git_backup_to_r2 test_r2_backup_https test_cheaply_git_recovery_boot test_verify_cheaply_git_recovery_kit
+```
+
+Result: **137 tests passed, 5 skipped, 0 failures**. Skips require Linux service UID/GID or systemd/isolated Docker networks not present in this Windows run. R2 HTTPS tests use a local TLS fixture and do not contact the live account. The boot tests use mocked or isolated temporary fixtures; their final output says `No containers started.`
+
+Post-test read-only Docker inspection matches the prior preflight exactly: Gitea ID `94e8c730...` remains running/healthy with the same `2026-12-25T15:15:21Z` start time; PDF mirror ID `94da560c...` and Video mirror ID `882a891a...` remain running with their prior start times. This validates local recovery tooling against disposable fixtures and confirms no live container restart. It still does not provide an actual encrypted archive, independent recipient, off-host R2 readback, or isolated restore of the current production data.
