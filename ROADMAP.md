@@ -390,3 +390,15 @@ Authenticated read-only GitHub API/CLI state confirms PR #38 remains open at `6c
 Read-only GETs to `https://cheaply-pdf-preview--r730-signed-vd5a2tkc.web.app` still report healthy version `0.6.6`, commit `24d72b1b3d1ca7e5d378b37613088d9f1392a7fd`. A deliberately nonexistent hashed chunk path under `/_next/static/chunks/` returned `200 text/html` with `Cache-Control: public,max-age=31536000,immutable`. The 404/no-store fix is not present in the hosted preview. No preview artifact was staged and no Hosting state changed.
 
 A second focused run used the already-installed Codex-bundled Windows Node `v24.24.0` (no install) and produced the same 4-pass / 4-fail / 1-skip result, including the same three isolated-inspector failures and certificate-preparation 503. This rules out only the `v24.22.1` versus `v24.24.0` patch-version difference; the Linux-versus-Windows environment remains the likely distinction, but the root cause is not proven. No new diagnostic was attempted.
+
+## Pilot source-ref parity readback — 2026-12-27
+
+Read-only remote reads plus local `git merge-tree` confirm:
+
+| Pilot | GitHub `main` | Cheaply Git `main` | Result |
+|---|---|---|---|
+| PDF Editor | `8621a93457b8880de9e47622975985e35709a67c` | `8621a93457b8880de9e47622975985e35709a67c` | Exact main parity. |
+| Cutline | `92b36e9a50a47fdd4722c56c40b1f55811f4a3ee` | `92b36e9a50a47fdd4722c56c40b1f55811f4a3ee` | Exact main parity. |
+| PixelForge | `d82c29d369d5fb636db3f448aa9c09a526b508f5` | `0cf7b9663671ee688cd9a6870306a5f0a49dabc7` | Diverged from merge base `2f5572656e4e7cc16f5f6ee498784b1530a5afe6`: GitHub-only 35 commits, Cheaply Git-only 44 commits. `git merge-tree --write-tree` reports conflicts in 14 paths: `.gitea/workflows/ci.yml`, `infra/photo-publisher/photo_bundle.py`, `photo_firebase_preview.py`, `photo_firebase_production.py`, `promote.py`, `rehearse.py`, `test_photo_firebase_preview.py`, `test_promote.py`, `verify-photo-pilot-evidence.mjs`, `verify-photo-pilot-evidence.test.mjs`, `playwright.config.ts`, `scripts/sync-gitea-ci.mjs`, `tests/browser/large-document-engine.spec.ts`, and `tests/browser/view-motion.spec.ts`. |
+
+No remote refs were changed. The `merge-tree` result is a conflict inventory, not an accepted merge. Preserve both existing histories until the owners review a direction-specific reconciliation and rollback plan; do not force-update either main. PDF and Cutline exact main SHA parity does not by itself prove full refs/tags or deployment/CI parity.
