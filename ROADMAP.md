@@ -374,3 +374,5 @@ Ran the existing read-only `Get-CheaplyGitBackupPreflight.ps1` without source-pa
 This is capacity and source-state evidence only. There are still **zero** encrypted archive/checksum pairs, no pinned independent public recipient, no R2 credential binding, and no startup fixture or receipt. Off-host transfer capacity was not checked. A second local disk on the R730 is not an independent recovery domain. No backup, container change, credential read, or startup-task change was performed. Full recoverability remains unproven.
 
 The machine-readable read-only result is `outputs/cheaply-git-backup-preflight-current-2026-12-27.json`.
+
+Follow-up read-only payload verification completed using `-VerifySourcePayloads` against the same Gitea container and capture mounts. The source verifier accepted the layout and reported 22 Actions artifact records with 22 contents, 396 Actions job logs, zero LFS objects, zero linked attachments, and zero package blobs. This verifies the enumerated payload categories at the time of the scan, not backup/restore completeness; the encrypted archive, external recipient/R2 path, and isolated restore are still absent.
