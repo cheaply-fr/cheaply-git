@@ -515,3 +515,7 @@ Read-only comparison of the two exact main commits from the fresh ref inventory 
 ## Gitea data mount and host-volume readback — 2026-12-27
 
 Read-only inspection of the running `cheaply-git-git-1` container confirms `/etc/gitea` and `/var/lib/gitea` are bind-mounted from `F:\CheaplyGit\config` and `F:\CheaplyGit\data`, rather than the container writable layer. The backing F: volume reports NTFS and healthy with approximately 1.78 TB free; `F:\CheaplyGit\data\gitea.db` exists at 21,987,328 bytes. This establishes host-local persistent mounts only. It does not establish a second independent copy, an encrypted off-host archive, application-consistent snapshot, or successful restore. The recovery gate remains open.
+
+## PDF live/preview static-miss probe — 2026-12-27
+
+Fresh public GETs to the exact rehearsal preview and production origin both returned `/release.json` HTTP 200 with `Cache-Control: no-store`; preview identifies 0.6.6 / `24d72b1b3d1ca7e5d378b37613088d9f1392a7fd`, production identifies `719350502a98489117d9f37c8ebaf82f93c83e03`. `/health` returned HTTP 200/no-store from both. A newly named, deliberately nonexistent hashed JS path returned **HTTP 200 `text/html` with `public, max-age=31536000, immutable` from both origins**. Therefore the exact PR #38 404/no-store fix is still absent from both preview and production, despite the previously recorded run-73 preview/rollback receipt for a different revision. Stage/rollback cannot qualify this fix until the exact PR source has a qualifying protected artifact and exact evidence.
