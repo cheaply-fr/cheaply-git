@@ -384,3 +384,7 @@ Fresh read-only GitHub state: PR #114 remains open/draft at `e3b07cedc679ac7bea9
 ## Fresh PDF PR and runner readback — 2026-12-27
 
 Authenticated read-only GitHub API/CLI state confirms PR #38 remains open at `6c6614008cd6d00de6c687d02072ae559323f63d`. Run `51795415256` remains queued overall: its 11 prerequisite jobs are cancelled with zero steps, and only `PDF Editor signing merge gate` is queued. The PDF repository runner inventory is still empty. Do not start a runner for this stranded gate. PR #39 remains open/draft at `e492e387dcf10af52f3ae388f12caa045cd48061`; PR #40 remains open/draft at `7ff62e81` (the earlier recorded head `aed1efab` is stale). Both currently return empty check rollups. No runner, workflow dispatch, ref update, or deployment occurred.
+
+## PDF preview 404 behavior recheck — 2026-12-27
+
+Read-only GETs to `https://cheaply-pdf-preview--r730-signed-vd5a2tkc.web.app` still report healthy version `0.6.6`, commit `24d72b1b3d1ca7e5d378b37613088d9f1392a7fd`. A deliberately nonexistent hashed chunk path under `/_next/static/chunks/` returned `200 text/html` with `Cache-Control: public,max-age=31536000,immutable`. The 404/no-store fix is not present in the hosted preview. No preview artifact was staged and no Hosting state changed.
