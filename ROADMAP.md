@@ -330,3 +330,11 @@ Compared current GitHub `origin` refs with the private Cheaply Git bare reposito
 - **Cutline:** GitHub 312 refs, Cheaply Git 312, all 312 shared refs identical; both `main` tips are `92b36e9a50a47fdd4722c56c40b1f55811f4a3ee`. This does not resolve its separately recorded live-health failure.
 
 This readback confirms ref identity only where the same names already match. It is not proof of CI, build, staging, rollback or production acceptance for any of the three projects.
+
+## Fresh backup and recovery preflight — 2026-12-27
+
+Ran the read-only `Get-CheaplyGitBackupPreflight.ps1` from `F:\CheaplyGit\independent-cold-recovery-review-ff37171ae8f9` against the live Gitea container. The container remained the same healthy instance throughout the check (ID `94e8c730772314032a1986e66b3bace0b6b2a7caf3e0bee665bf593b23409d4a`, started `2026-12-25T15:15:21Z`). The capture layout covers `/etc/gitea` and `/var/lib/gitea`; the inventory found database, repository, attachment, package, Actions log/artifact, avatar, and repository-archive payloads. LFS was absent. The observed capture payload totaled 1,068,507,951 bytes. SQLite was in rollback-compatible mode with no journal/WAL/SHM sidecars at the read.
+
+The same preflight found **zero encrypted archive/checksum pairs**, no pinned independent public recipient, no R2 credential file, and no registered or receipted startup fixture. This is stronger current evidence than the Dec 18 preflight, but it does not prove that no remote object exists: R2 access was not available to the check. The local `gateway-backups` inventory contains repository bundles dated Dec 12, not a recent full service backup. The recovery kits are configuration/image/startup preparations; they do not supply a verified off-host restore of current Gitea service data. No backup was started and the Gitea container was not stopped or modified.
+
+**Recovery milestone remains open.** Next gates are to establish an independently controlled recipient and least-privilege R2 bindings, create a complete encrypted backup through the approved backup window, verify its digest and remote object readback, then restore database, refs, packages, attachments and CI artifacts on a separate host. Startup/health acceptance must include that recovered data set. Do not claim recoverability from the offline Compose/image receipts alone.
