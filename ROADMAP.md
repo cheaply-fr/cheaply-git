@@ -571,3 +571,5 @@ Using the saved exact main pair in the local reconciliation checkout—GitHub `d
 - Browser acceptance: `tests/browser/large-document-engine.spec.ts` and `tests/browser/view-motion.spec.ts`.
 
 The preview writes only a local unreferenced merge-tree object; the checkout remains clean and neither main ref changed. This is not a reconciliation commit or a merge recommendation. Given the user's stated GitHub source direction, a reviewed PR must preserve both commit histories while resolving these conflicts and rerunning exact protected acceptance; do not overwrite either main or assume auto-merged paths are behaviorally compatible. The saved source refs still need a fresh read before such a PR is prepared.
+
+A fresh noninteractive `git ls-remote` read after the preview confirmed both saved tips are still current: GitHub main `d82c29d369d5fb636db3f448aa9c09a526b508f5`, Cheaply Git main `0cf7b9663671ee688cd9a6870306a5f0a49dabc7`. The local preview pair therefore matches the currently advertised main refs; credentials were not printed and no ref was changed.
