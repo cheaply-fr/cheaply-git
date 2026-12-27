@@ -561,3 +561,13 @@ On that same exact PR #114 checkout, `pnpm build` also completed successfully us
 The older PDF run 128 at `488711171f8e...` has changed from pending to cancelled, and run 127 is also cancelled. The separate PDF run 126 at `e492e387dcf1...` is still pending. A new run 129 (`52074112301`) is pending at SHA `89f1215f1443...`; the Jobs API currently returns no visible jobs for it. It is not the PR #38 exact head, and the PDF repository runner inventory still reports **zero**, so none of these states qualifies PR #38 or permits starting its stranded signing gate. PR #38 remains open at `6c6614008cd6d00de6c687d02072ae559323f63d` with run 123's 11 cancelled prerequisites and one queued merge gate.
 
 PixelForge PR #626 remains open/draft at `1a7c600151eb...`; run 2109 and the two prior listed runs remain skipped. Maintain #114 remains open/draft at `e3b07cedc679ac7bea9f3ebcb40a6e31a919a579`, with `verify` successful and `test-and-build` failed. No runner registration, job dispatch, source update, or release was performed during this refresh.
+
+## PixelForge main reconciliation conflict preview — 2026-12-27 07:31 UTC
+
+Using the saved exact main pair in the local reconciliation checkout—GitHub `d82c29d369d5fb636db3f448aa9c09a526b508f5` and Cheaply Git `0cf7b9663671ee688cd9a6870306a5f0a49dabc7`—`git merge-tree --write-tree --name-only` confirms a common base `2f5572656e4e7cc16f5f6ee498784b1530a5afe6`, 35 GitHub-only commits, and 44 Cheaply Git-only commits. The merge preview reports **14 path conflicts**:
+
+- CI/build: `.gitea/workflows/ci.yml`, `playwright.config.ts`, `scripts/sync-gitea-ci.mjs` (modify/delete).
+- Publisher authority and evidence: `infra/photo-publisher/photo_bundle.py`, `photo_firebase_preview.py`, `photo_firebase_production.py`, `promote.py`, `rehearse.py`, `test_photo_firebase_preview.py`, `test_promote.py`, `verify-photo-pilot-evidence.mjs`, and `verify-photo-pilot-evidence.test.mjs`.
+- Browser acceptance: `tests/browser/large-document-engine.spec.ts` and `tests/browser/view-motion.spec.ts`.
+
+The preview writes only a local unreferenced merge-tree object; the checkout remains clean and neither main ref changed. This is not a reconciliation commit or a merge recommendation. Given the user's stated GitHub source direction, a reviewed PR must preserve both commit histories while resolving these conflicts and rerunning exact protected acceptance; do not overwrite either main or assume auto-merged paths are behaviorally compatible. The saved source refs still need a fresh read before such a PR is prepared.
