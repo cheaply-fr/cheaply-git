@@ -613,3 +613,11 @@ Read-only GitHub CLI inspection reports the existing `faresd` OAuth session has 
 The exact pinned Gitea runner input for the disposable recovery harness was found at `F:\CheaplyGit\video-ci-guest\tooling\gitea-runner-5.4.1-linux-amd64`; its SHA-256 is `7c4b1bd1fbc0d0dfb5a09bfa70b89e550a0af15fc90a911df7ccaeb348143508`, matching the harness pin. The pinned upload-action archive is also present at `F:\CheaplyGit\pdf-ci-guest\offline-ubuntu\upload-artifact-ea165f8.tar.gz` with the expected SHA-256 `b7e8bdaab718e6bd4b78925b8880a96bfc0272338005017453e24ab3f83149d0`. Both file hashes were read and verified.
 
 The attempted restore command supplied `$env:TEMP` as `-DrillRoot`, so the harness correctly looked for `TEMP\video-ci-guest\tooling\...` and stopped at its input-file check before creating any fixture container. A follow-up disposable Actions-artifact drill command was rejected by automatic execution review before execution. No alternate invocation was attempted. Therefore the exact fixture inputs are available, but Actions artifact contents have not yet been validated through a cold restore; that recovery acceptance remains open. Production Gitea and its data were not touched.
+
+## Generic GitHub App local test readback — 2026-12-27
+
+The current local App checkout is `work/cheaply-github-app` at `cc3a43f1a380e0b10b141d4c3adf279ae765a908`. Its existing Node 24.22.1 suite completed with 124 tests: **118 passed, 6 skipped, 0 failed**. This is local source evidence only: the branch has no remote tracking ref, and the tests do not establish an App registration, deployed receiver, live GitHub event, R730 CI dispatch, or protected check acceptance. No App credentials, repository settings, or services changed.
+
+## Maintain runner and queued-check refresh — 2026-12-27
+
+Fresh read-only GitHub API calls show Maintain PR #114 remains open, draft, and blocked at `e3b07cedc679ac7bea9f3ebcb40a6e31a919a579`; the repository Actions runner inventory is empty. Separate open PR branches `claude/maintain-114-review-repairs` at `eb15f1656800c4b9f8701f0ea4426a481f3ff655` and `claude/isolate-hosting-alert-checks` at `43fdb12e7fc9e0a23fd4d83a63062137d946d2db` have queued GitHub checks. These are not validation of PR #114's exact head and no runner was launched or enrolled.
