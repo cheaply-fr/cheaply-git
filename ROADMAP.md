@@ -356,3 +356,13 @@ Ran the existing full PDF `npm test` suite from `work/pdf-pr39-independent-revie
 A one-off diagnostic intended to expose the child process launch error was blocked by execution review before it ran. It was not retried through another route. A fresh protected run for this exact PDF head requires 12 matching one-job runner labels; the stranded run cannot be reused, and no matching runner capacity is currently registered. Obtain explicit approval for one fresh dispatch and its 12 repo-scoped ephemeral runners, then retain the Windows inspector failures as an open platform issue until an allowed diagnosis establishes whether they are environmental or a code defect. No runner was launched, no PR ref changed, and no deployment occurred.
 
 PDF PR #39 local validation was extended on the same head `e492e387dcf10af52f3ae388f12caa045cd48061`: `npm run lint`, `npm run typecheck`, `npm run build`, and `npm run verify:build` all passed on existing Node `v24.22.1` dependencies. `verify:build` reported `Static production bundle verified.` The separate Windows full test suite remains 736/774 with 16 inspector-dependent failures and 22 skips; successful build checks do not clear those failures or establish protected hosted CI, R730 runtime acceptance, preview, or rollback.
+
+## PDF inspector follow-up — 2026-12-27
+
+A focused rerun on the same PR #39 head `e492e387dcf10af52f3ae388f12caa045cd48061` used existing Windows Node `v24.22.1` dependencies only:
+
+```text
+node --test tests/signing-inspector-timing.test.mjs tests/signing-certificate-preparation-route.test.mjs tests/signing-certificate-preparation*.test.mjs
+```
+
+Result: 4 passed, 4 failed, 1 skipped. Three inspector success-path cases failed with `inspection-unavailable` from the isolated child; the certificate-preparation route then returned 503 where the fixture expects 201. The child-launch cause remains unknown. No source was changed and the previously rejected diagnostic was not retried. Ubuntu WSL is already running, but it has no `node` executable; no package was installed and the distro was left running. Linux reproduction is therefore still unavailable with the current installed toolchain. The existing build/lint/typecheck passes do not clear this test gap.
