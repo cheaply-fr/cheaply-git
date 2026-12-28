@@ -799,3 +799,8 @@ For PDF, the coordinator reports Cheaply Git run 78 and artifact 51 at candidate
 Photo's checked-in Cheaply Git `.gitea/workflows/ci.yml` triggers native CI on pushes to `main`. The runbook says the separate R730 publisher verifies exact protected-main run/artifact evidence and requires the guarded release flow; an ordinary `main` push alone is not a production deployment. Live event-listener behavior was not verified here.
 
 No production, provider, branch-protection, runner service, or pilot release was changed. This documentation update advanced the existing Cheaply Git roadmap PR #1 only.
+
+
+### PDF combined-candidate availability check — 2026-12-28
+
+I searched the current local `work/pdf*` Git repositories for the reported combined commit `d144b7dbab1aa58f2dc6296d848600e19aad4f45` using `git cat-file -e`; none of those repositories contains that commit object. The known PR #38 worktree is at `6c661400`, the PR #39 review worktree is at `e492e387`, and the local PDF pilot and protected-control worktrees are separate. Therefore I could not independently inspect or rerun the reported combined package from this checkout. Keep artifact 51 out of staging; first materialize the exact combined source or pinned bundle into an accessible review worktree, then verify its tree and reproduce tests before requesting a qualifying protected run.
