@@ -760,3 +760,17 @@ The coordinator's T05 session owns the approved disposable-Gitea backup rehearsa
 For PDF, do not spend a protected run on #38 alone. The combined local candidate for reviewed PRs #38–#41 is `d144b7dbab1aa58f2dc6296d848600e19aad4f45` (reported local result: 831 passed, 0 failed); one approved qualifying run should test that combined candidate. Cheaply Git's earlier 12/12 for `6c661400` still lacks a verified run and artifact number because the API read returned 403. Preserve the Gitea-only `ci-policy/pdf-app-control-v1` branch at `240a4e08438724a1c4114ba0ac89ceec193b59f5`: it is the dispatch-only protected PDF source-checkout/test/evidence canary, not the application source branch.
 
 For PixelForge, PR #625 joins the two main histories; it does not resolve all 25 advertised ref differences. The current-day reconciliation inventory and GitHub-first intake procedure are in `codex-validation/task-32/28-gitauthority/RUNBOOK.md`, part 4. Do not use the older reconciliation program or overwrite either history. Maintain #114 still needs the required checks and a deliberate merge decision because merging triggers production deployment, which then waits for a runner.
+
+## Pilot refs and protected-gate recheck — 2026-12-28 02:22 UTC
+
+A fresh read-only `git ls-remote --heads --tags` comparison was performed against GitHub and Cheaply Git. The counts exclude peeled annotated-tag `^{}` helper records. Current main tips are PDF `8621a93457b8880de9e47622975985e35709a67c` on both hosts; PixelForge GitHub `d82c29d369d5fb636db3f448aa9c09a526b508f5` versus Cheaply Git `0cf7b9663671ee688cd9a6870306a5f0a49dabc7`; Video `baff7692536bc94e138000cdc359358e0305757b` on both.
+
+| Pilot | GitHub heads/tags | Cheaply Git heads/tags | Same-name exact SHAs | Same-name divergent | GitHub-only | Cheaply Git-only |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PDF | 61 | 62 | 61 | 0 | 0 | 1 (`ci-policy/pdf-app-control-v1`) |
+| PixelForge | 591 | 593 | 578 | 3 | 10 | 12 |
+| Video | 301 | 301 | 301 | 0 | 0 | 0 |
+
+PixelForge's three divergent same-name refs remain `claude/painting-session-fixes`, `fix/local-draft-delete-20261210`, and `main`. The complete unique-ref list is still required from the contemporaneous inventory before reconciling; no ref was changed in this check.
+
+Fresh GitHub gate reads: PDF PR #38 remains open at `6c6614008cd6d00de6c687d02072ae559323f63d`, based on `8621a93457b8880de9e47622975985e35709a67c`. Run `51795415256` (attempt 1) is cancelled; the run API lists 12 jobs, all cancelled with empty step lists, so no job-step execution or qualifying check occurred. There is no artifact ID established by this run. PixelForge PR #625 remains a draft at `064631edfe72b99ffad0f61ccd2c7fe83d0c41c1`; the listed editor, package, deploy and rules checks are skipped. Video PR #142 remains a draft at `2c1135ffd928c26d8fe1b058684852cb5aa57b16`; `verify` run `52120973869` fails. These observations do not constitute release or rollback acceptance.
