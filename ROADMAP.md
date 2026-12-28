@@ -637,3 +637,33 @@ Revalidated exact PR #114 head `e3b07cedc679ac7bea9f3ebcb40a6e31a919a579` in a d
 ## Generic App permanent runner live database readback — 2026-12-27
 
 A read-only SQLite snapshot of the live Gitea database at `F:\CheaplyGit\data\gitea.db` found runner ID `10`, name `cheaply-github-app-docker-permanent`, exact label `cheaply-github-app-node24-docker`, repository ID `5`, `ephemeral=0`, `is_disabled=0`, and no deletion timestamp. Its last-online value converted to `2026-12-27T08:26:49Z`, and the database showed six historical task records for that runner. This supersedes older snapshots that reported zero App runners and indicates that the registered repository runner was checking in at observation time. The default Windows Docker contexts did not expose a matching App runner container; the dedicated rootless engine/container identity and restart-survival path therefore remain unverified. This does not establish a successful protected current run or prove the prior disappearance's root cause. The database was queried read-only; no runner or engine state was changed.
+
+## Rollout checkpoint — 2026-12-28
+
+### Runner reliability preparation
+
+Local commit `1da087a` on `codex/docker-runner-reliability-v2` adds explicit Compose profiles for the one-job pilot and the persistent Generic App runner. The default profile selects no services; the persistent profile selects `app-runner` plus the two pinned helpers; the one-job profile selects `runner` plus the same helpers. The engine verifier renders the persistent profile and compares the helpers with the pilot model. The local `deploy/docker` suite passed 22/22 and `git diff --check` passed. Tests rendered Compose configuration and used a fake runner preflight; they did not create Docker resources or contact a runner service. The commit has not been pushed.
+
+Compose does not itself enforce mutual exclusion. Operators must not enable both profiles and must inspect the rendered service list before a start. The profile patch is local and uncommitted. It does not enroll or start a permanent runner and does not prove engine restart survival or a protected CI job.
+
+### Source replication readback
+
+Fresh GitHub and Cheaply Git `ls-remote` comparisons after serial local mirror test suites found:
+
+| Repository | GitHub refs | Cheaply Git refs | Difference |
+| --- | ---: | ---: | --- |
+| PDF Editor | 61 | 62 | One Cheaply Git-only branch, `ci-policy/pdf-app-control-v1` at `240a4e08438724a1c4114ba0ac89ceec193b59f5`. |
+| PixelForge | 591 | 593 | 25 differing ref names or SHAs: 10 GitHub-only, 12 Cheaply Git-only, and 3 same-name SHA mismatches. `main` differs (`d82c29d…` GitHub, `0cf7b966…` Cheaply Git). |
+| Video Editor | 301 | 301 | Exact branch/tag name and SHA parity; full object-integrity verification is still open. |
+
+Local suites for the three currently mounted mirror scripts passed PDF 30/30, PixelForge 10/10, and Video 25/25. The scripts are distinct implementations with different hashes; these local fixture results do not prove live credential scope or live mirror correctness. Preserve all refs and reconcile per ref after confirming the authority direction and protected/production-triggering refs. No remote refs changed.
+
+### Remaining portfolio gates
+
+- PDF PR #38 still needs a current qualifying protected run, exact artifact acceptance, the missing-static-asset 404/no-store fix verified in hosted preview, and an authorized rollback receipt. Do not equate release metadata or a local test with hosted acceptance.
+- Maintain #114 still needs available approved runner capacity and protected exact-head checks before staging the selector. Draft/queued PRs are not acceptance.
+- The Generic App runner's Compose profile and preflight are preparation only; secure enrollment, online status, engine restart recovery, and a protected job remain unverified.
+- Cheaply Git still lacks a complete encrypted backup/readback/isolated restore and independently recoverable key-custody proof. Local synthetic recovery tests are not a production recovery drill.
+- PixelForge's ref differences remain unresolved. Video ref parity alone does not clear its runtime, CI, staging, rollback, health, or failover gates.
+
+No runner, mirror, backup, staging, production, credential, or provider state was changed in this checkpoint.
