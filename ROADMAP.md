@@ -798,4 +798,4 @@ For PDF, the coordinator reports Cheaply Git run 78 and artifact 51 at candidate
 
 Photo's checked-in Cheaply Git `.gitea/workflows/ci.yml` triggers native CI on pushes to `main`. The runbook says the separate R730 publisher verifies exact protected-main run/artifact evidence and requires the guarded release flow; an ordinary `main` push alone is not a production deployment. Live event-listener behavior was not verified here.
 
-No production, provider, branch-protection, runner service, PR, or release was changed by this update.
+No production, provider, branch-protection, runner service, or pilot release was changed. This documentation update advanced the existing Cheaply Git roadmap PR #1 only.
