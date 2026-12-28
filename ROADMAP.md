@@ -662,7 +662,7 @@ Local suites for the three currently mounted mirror scripts passed PDF 30/30, Pi
 
 - PDF PR #38 still needs a current qualifying protected run, exact artifact acceptance, the missing-static-asset 404/no-store fix verified in hosted preview, and an authorized rollback receipt. Do not equate release metadata or a local test with hosted acceptance.
 - Maintain #114 still needs available approved runner capacity and protected exact-head checks before staging the selector. Draft/queued PRs are not acceptance.
-- The Generic App runner's Compose profile and preflight are preparation only; secure enrollment, online status, engine restart recovery, and a protected job remain unverified.
+- Generic App runner ID 10 is enrolled. The coordinator read its process running in the dedicated WSL rootless Docker engine and reports it ran job 79; the Cheaply Git online status was not freshly checked. Do not enroll another runner. Engine-restart/host-boot recovery and a current protected canary remain unverified. The local Compose profile candidate needs the helper-ownership repair and independent review below before use.
 - Cheaply Git still lacks a complete encrypted backup/readback/isolated restore and independently recoverable key-custody proof. Local synthetic recovery tests are not a production recovery drill.
 - PixelForge's ref differences remain unresolved. Video ref parity alone does not clear its runtime, CI, staging, rollback, health, or failover gates.
 
@@ -681,11 +681,82 @@ Result: **59 passed, 0 failed** in 53.688 seconds. These are local/synthetic tes
 
 ## Maintain selector protected validation refresh — 2026-12-28
 
-Read-only GitHub API read shows PR #114 (Integrate per-project source and traffic controls) remains open and draft at exact head 64aab257a6dcbb9f031b38993d9eb4b80b24339, based on protected main d3cc0a46628f2f525ef15ab3c677d912a3323c0. It has no requested reviewers and no review decision; mergeStateStatus is CLEAN. The two required checks now pass at that exact head:
+Read-only GitHub API read shows PR #114 (Integrate per-project source and traffic controls) remains open and draft at exact head f64aab257a6dcbb9f031b38993d9eb4b80b24339, based on protected main ad3cc0a46628f2f525ef15ab3c677d912a3323c0. It has no requested reviewers and no review decision; mergeStateStatus is CLEAN. The two required checks now pass at that exact head:
 
 | Check | Workflow run | Runner | Label |
 | --- | ---: | --- | --- |
-| erify | 52087593926 | maintain-pr114-f64aab2-a1-20261227-verify | maintain-r730-validate-52087593926-1 |
-| 	est-and-build | 52087593783 | maintain-pr114-f64aab2-a1-20261227-test-and-build | maintain-r730-validate-52087593783-1 |
+| verify | 52087593926 | maintain-pr114-f64aab2-a1-20261227-verify | maintain-r730-validate-52087593926-1 |
+| test-and-build | 52087593783 | maintain-pr114-f64aab2-a1-20261227-test-and-build | maintain-r730-validate-52087593783-1 |
 
 Both jobs ran in the GitHub Default runner group on distinct R730 per-run labels and completed successfully on 2026-12-27. This proves an ephemeral validation path for this exact head, correcting the older note that the required checks were still queued for lack of runners. It does not prove a reusable/permanent Maintain runner, code-owner approval, PR review completion, staging acceptance, selector operation in production, or rollback. The PR remains a draft and unmerged; no protections or deployment state changed.
+
+
+## Maintain #114 staging and rollback gate — 2026-12-28
+
+A source review of the exact PR #114 head (f64aab257a6dcbb9f031b38993d9eb4b80b24339) confirms the deployment workflow runs tests/build/dry-run, then on protected main applies D1 migrations, deploys, and checks public health. It contains no automatic Worker-version rollback step after a failed health check. Cloudflare’s version history can support a manual rollback, but this exact revision has no stage/restore receipt. The older staging candidate and rollback documented above used a different revision (4818246b and prior staging versions), so they do not qualify #114. Before merge-triggered production deployment, use the isolated staging D1/queue, deploy the exact #114 head, verify selector state and failover controls, record the candidate version, restore the pinned staging baseline, and verify health plus baseline allocation. Keep production credentials and D1 out of staging. The PR remains draft; no deployment or migration was run.
+
+
+## Generic App runner current-state correction and local profile repair — 2026-12-28
+
+The R730 coordinator's read-only check at about 02:42 Paris time found the permanent Generic App repository runner (ID 10, `cheaply-github-app-docker-permanent`, label `cheaply-github-app-node24-docker`) running since 25 December under the `cheaply-app-docker` WSL account and its own rootless Docker Engine. Job 79 was recorded on 27 December. The Gitea UI online status was not freshly checked in that read, and restart recovery remains unproven. This supersedes older inventory notes that searched only Docker Desktop and therefore saw no runner. Do not enroll a second runner.
+
+Claude's review of local runner candidate `1da087a1ae356910eb45731f02b4b4eace6681d0` found that its persistent Compose overlay duplicated the pilot's two fixed-IP helpers. The persistent service could fail on a live start while the pilot helpers already own those addresses. The local follow-up repair keeps `runner-control` and `checkout` owned only by the pilot Compose project; the persistent overlay now defines only `app-runner` plus its distinct registration volume. The verifier rejects a persistent model containing helper copies, and the documentation/tests now treat pilot and persistent as separate Compose projects.
+
+The serial `python -B -m unittest -v` run from `deploy/docker` passed **23 tests, 0 failures** after this correction. The tests render Compose models and exercise preflight logic; they did not start containers, inspect the live WSL Engine, prove runner online status, survive an Engine restart, or run a protected canary. The repair is local and uncommitted. It requires independent review and a disposable-engine test with the existing helpers already running before anyone uses the profile; the installed runner and start-up script were not changed.
+
+
+## Maintain #114 exact-head read-only refresh — 2026-12-28 02:51 CET
+
+A fresh GitHub API read still shows PR #114 open and draft at head `f64aab257a6dcbb9f031b38993d9eb4b80b24339`, based on protected `main` `ad3cc0a46628f2f525ef15ab3c677d912a3323c0`. `mergeStateStatus` is `CLEAN`, reviewDecision is empty, and the same exact-head checks remain successful: `verify` run `52087593926`, job `161058562475`; `test-and-build` run `52087593783`, job `161058561947`. The repository Actions runner API currently returns zero registered runners. This confirms exact-head validation but does not establish a reusable production runner or a staged selector/rollback. No runner was enrolled, no run dispatched, and no PR state changed.
+
+## Maintain selector rendered-state acceptance — 2026-12-28
+
+On local branch `codex/maintain-selector-state-acceptance` at `f64aab257a6dcbb9f031b38993d9eb4b80b24339` (the exact open PR #114 head), the source/deployment status section was extracted into `ProjectGitProviderStatus` and the page renders this same component. A new rendered acceptance matrix covers source authority, provider copy/ref parity, CI configuration and exact-tip run evidence, production/preview authority, rollback candidates, and Photo Hosting handoff states.
+
+Fresh, checking, unavailable and expired observations suppress previous positive details. Only a run carrying the exact current provider revision, the verified-current-tip marker, and a known attempt is labeled current. Older success, unknown branch-tip, and unknown-attempt states are explicitly historical/unverified. This change is local and uncommitted.
+
+Validation after the change: **977/977 Maintain tests passed serially**; the Worker alert-fetch guard passed with 66 intercepted requests, 0 real network requests, 0 real emails and no production changes; TypeScript check passed; Worker and client production bundles built successfully; `git diff --check` passed. No packages were installed.
+
+Current remote readback: PR #114 is still open and draft at `f64aab257a6dcbb9f031b38993d9eb4b80b24339`, based on `ad3cc0a46628f2f525ef15ab3c677d912a3323c0`. Required `verify` run `52087593926` and `test-and-build` run `52087593783` remain successful for that remote head. The local acceptance edits are not part of that remote head and have not received protected CI, review, staging or rollback acceptance. Next: review the changed status wording and current/unknown semantics, obtain normal PR review/approval, push through the project’s authorized path, run exact-head protected checks, then stage/restore the exact approved revision before any deployment.
+
+## PDF Editor PR #38 fresh protected-run and runner readback — 2026-12-28
+
+Read-only GitHub API read shows PR #38 remains open, not draft, at `6c6614008cd6d00de6c687d02072ae559323f63d`, based on `main` `8621a93457b8880de9e47622975985e35709a67c`, with merge state blocked and no review decision. The only run listed for this exact branch head is PR run `51795415256`, completed `cancelled`; the other listed branch run `51782303684` is also cancelled and is for older head `a2e76a5016a95c92bfd0ee37e4ac772b6c5480c6`. The repository Actions runner API currently returns zero runners. There is therefore no current completed protected check for this PR and no qualifying exact-head hosted preview/rollback evidence. A new qualifying run requires an approved repository runner path; do not attach a runner to the stranded cancelled run. No dispatch, runner action, preview, or production operation was performed.
+
+## Generic App PR #3 source and local validation readback — 2026-12-28
+
+Read-only `git ls-remote` against the private Cheaply Git App repository reports `refs/pull/3/head` at `1c008bcb12687166509e72623c4110c194d58c95`. This exact head was checked out in a temporary detached worktree; the worktree was clean before tests and removed after. The local App Node suite passed **236**, failed **0**, skipped **18**. The Windows-only result does not cover the Linux-only socket/ACL/runner-projection cases in the skipped set, and is not evidence that a protected Gitea job ran or that the App is deployed. The existing separate PR #3 worktree contains uncommitted changes from its owner; it was not edited.
+
+The local Generic App branch `codex/diagnose-source-forbidden` at `cc3a43f` remains a separate clean local branch and was not part of PR #3's exact-head result. The permanent Gitea runner ID 10 is reported by the R730 coordinator as running in its dedicated WSL rootless engine; do not enroll a second runner. Runner UI-online, Linux protected job coverage, service restart/cold-start recovery, and a current protected App run still require their own fresh evidence. No remote ref, PR, runner, service, or credential was changed.
+
+## Pilot repository advertised-ref parity refresh — 2026-12-28
+
+Read-only `git ls-remote --heads --tags` comparisons were run against the current GitHub and Cheaply Git remotes. These establish advertised ref names and object IDs only; they do not prove complete object integrity, workflow parity, runner availability, deploy acceptance, or rollback.
+
+| Pilot | GitHub refs | Cheaply Git refs | Exact same-name SHA | Remaining advertised differences |
+| --- | ---: | ---: | ---: | --- |
+| PDF Editor | 61 | 62 | 61 | One Cheaply Git-only ref: `refs/heads/ci-policy/pdf-app-control-v1` at `240a4e08438724a1c4114ba0ac89ceec193b59f5`. `main` matches at `8621a93457b8880de9e47622975985e35709a67c`. |
+| PixelForge | 591 | 593 | 578 | 3 same-name SHA divergences (`claude/painting-session-fixes`, `main`, `fix/local-draft-delete-20261210`), 10 GitHub-only refs, and 12 Cheaply Git-only refs. GitHub `main` is `d82c29d369d5fb636db3f448aa9c09a526b508f5`; Cheaply Git `main` is `0cf7b9663671ee688cd9a6870306a5f0a49dabc7`. Preserve all refs and reconcile only through the reviewed PR/authority path. |
+| Video Editor | 323 | 323 | 323 | No advertised branch/tag differences; both `main` refs are `baff7692536bc94e138000cdc359358e0305757b`. This is not runtime, CI, staging, rollback or failover acceptance. |
+
+No ref was written, forced, deleted or mirrored during this check. For PDF, exact hosted CI still has no registered repository runner. For PixelForge, the source-history PR remains the authority path; do not reconcile around its pending review. Video ref parity is complete at the advertisement level, while runtime and release qualification remain open.
+
+## Current pilot PR gate readback — 2026-12-28
+
+- **PDF #38:** open, non-draft, blocked at `6c6614008cd6d00de6c687d02072ae559323f63d`; its only listed current-head PR run `51795415256` is cancelled. Repository Actions runner inventory is empty.
+- **PixelForge #625:** open draft, blocked at `064631edfe72b99ffad0f61ccd2c7fe83d0c41c1`, based on GitHub `main` `d82c29d369d5fb636db3f448aa9c09a526b508f5`. Its latest listed run `52153710867` shows the merge-triggered editor, package, deploy and rules jobs skipped; this is not passing required PR validation for the exact reconciliation head. The PR remains the reviewed route for the outstanding source history differences.
+- **Video #142:** open draft, blocked at `2c1135ffd928c26d8fe1b058684852cb5aa57b16`, based on main `baff7692536bc94e138000cdc359358e0305757b`. The latest `verify` check failed in run `52120973869`.
+
+These are read-only GitHub observations and current gate evidence only. No PR was edited, approved, merged, rerun, deployed, or redirected.
+
+## Coordinator correction: runner, backup, PDF and PixelForge handoff — 2026-12-28
+
+The R730 coordinator reports permanent Generic App repository runner ID 10 already running in the dedicated `cheaply-app-docker` WSL account and its own rootless Docker Engine since 25 December; job 79 was recorded. Docker Desktop is not the authoritative engine for this service. Do not enroll a second runner. Current Gitea UI-online state and recovery after an Engine restart still need fresh evidence.
+
+The local persistent-runner Compose candidate remains a review artifact only. Its latest review patch is based on `1da087a1ae356910eb45731f02b4b4eace6681d0`, at `outputs/runner-profile-isolation-review-20261228.patch`, SHA-256 `6f55a43d411a50b4553b57ab5e6b410ea3c709fb8e94ee90d43cc0c9c1f0e8e3`. It isolates the permanent daemon from the pilot-owned fixed-IP relay services. This patch is not installed or used; independent coordinator review and the required disposable-engine supervision test remain outstanding. The installed startup script `2657638c…` and its helper files are left untouched.
+
+The coordinator's T05 session owns the approved disposable-Gitea backup rehearsal. Do not start a duplicate rehearsal or change the two F: backup folders before its report.
+
+For PDF, do not spend a protected run on #38 alone. The combined local candidate for reviewed PRs #38–#41 is `d144b7dbab1aa58f2dc6296d848600e19aad4f45` (reported local result: 831 passed, 0 failed); one approved qualifying run should test that combined candidate. Cheaply Git's earlier 12/12 for `6c661400` still lacks a verified run and artifact number because the API read returned 403. Preserve the Gitea-only `ci-policy/pdf-app-control-v1` branch at `240a4e08438724a1c4114ba0ac89ceec193b59f5`: it is the dispatch-only protected PDF source-checkout/test/evidence canary, not the application source branch.
+
+For PixelForge, PR #625 joins the two main histories; it does not resolve all 25 advertised ref differences. The current-day reconciliation inventory and GitHub-first intake procedure are in `codex-validation/task-32/28-gitauthority/RUNBOOK.md`, part 4. Do not use the older reconciliation program or overwrite either history. Maintain #114 still needs the required checks and a deliberate merge decision because merging triggers production deployment, which then waits for a runner.
