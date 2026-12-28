@@ -677,3 +677,15 @@ python -B -m unittest -v test_restore_cheaply_git_backup test_verify_cheaply_git
 ```
 
 Result: **59 passed, 0 failed** in 53.688 seconds. These are local/synthetic tests for restore validation, recovery-kit integrity and R2 transfer safety. They did not capture production data, use a real provider credential, create a retained archive, upload or read back an object, or perform a separate-host restore. The operational recovery milestone remains open.
+
+
+## Maintain selector protected validation refresh — 2026-12-28
+
+Read-only GitHub API read shows PR #114 (Integrate per-project source and traffic controls) remains open and draft at exact head 64aab257a6dcbb9f031b38993d9eb4b80b24339, based on protected main d3cc0a46628f2f525ef15ab3c677d912a3323c0. It has no requested reviewers and no review decision; mergeStateStatus is CLEAN. The two required checks now pass at that exact head:
+
+| Check | Workflow run | Runner | Label |
+| --- | ---: | --- | --- |
+| erify | 52087593926 | maintain-pr114-f64aab2-a1-20261227-verify | maintain-r730-validate-52087593926-1 |
+| 	est-and-build | 52087593783 | maintain-pr114-f64aab2-a1-20261227-test-and-build | maintain-r730-validate-52087593783-1 |
+
+Both jobs ran in the GitHub Default runner group on distinct R730 per-run labels and completed successfully on 2026-12-27. This proves an ephemeral validation path for this exact head, correcting the older note that the required checks were still queued for lack of runners. It does not prove a reusable/permanent Maintain runner, code-owner approval, PR review completion, staging acceptance, selector operation in production, or rollback. The PR remains a draft and unmerged; no protections or deployment state changed.
