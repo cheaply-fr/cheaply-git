@@ -667,3 +667,13 @@ Local suites for the three currently mounted mirror scripts passed PDF 30/30, Pi
 - PixelForge's ref differences remain unresolved. Video ref parity alone does not clear its runtime, CI, staging, rollback, health, or failover gates.
 
 No runner, mirror, backup, staging, production, credential, or provider state was changed in this checkpoint.
+
+## Backup recovery fixture recheck — 2026-12-28
+
+Reran the three local recovery modules serially from `work/r730-git`:
+
+```text
+python -B -m unittest -v test_restore_cheaply_git_backup test_verify_cheaply_git_recovery_kit test_publish_cheaply_git_backup_to_r2
+```
+
+Result: **59 passed, 0 failed** in 53.688 seconds. These are local/synthetic tests for restore validation, recovery-kit integrity and R2 transfer safety. They did not capture production data, use a real provider credential, create a retained archive, upload or read back an object, or perform a separate-host restore. The operational recovery milestone remains open.
