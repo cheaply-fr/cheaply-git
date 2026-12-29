@@ -1,0 +1,26 @@
+# The Dell R730 pilot host is linux/amd64. This is the verified platform
+# manifest digest for the official Node 24.22.1 Bookworm slim image.
+FROM node:24.22.1-bookworm-slim@sha256:e1582112fb9f152ed38eefcd712efc93fee1becb519fdfa57574d5e07eaa5e7d
+
+ARG GIT_PACKAGE_VERSION=1:2.39.5-0+deb12u3
+
+ENV NODE_ENV=production \
+    CHEAPLY_GITHUB_APP_CONFIG=/run/cheaply-github-app/config.json \
+    CHEAPLY_GITHUB_APP_SECRETS=/run/secrets
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install --yes --no-install-recommends "git=${GIT_PACKAGE_VERSION}"; \
+    test "$(node --version)" = "v24.22.1"; \
+    git --version; \
+    rm -rf /var/lib/apt/lists/*; \
+    mkdir -p /app /var/lib/cheaply-github-app/state /var/lib/cheaply-github-app/scratch /run/cheaply-github-app; \
+    chown -R node:node /app /var/lib/cheaply-github-app
+
+WORKDIR /app
+COPY --chown=node:node github-app/ ./github-app/
+
+USER node
+EXPOSE 3081
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["node", "github-app/host-entrypoint.mjs"]
